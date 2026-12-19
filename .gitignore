@@ -1,0 +1,25 @@
+# Agent / local tool indexes
+.projectmem/
+.codegraph/
+.venv/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+public/data/
+public/md/
+public/llms.txt
+public/llms-full.txt
+public/robots.txt
+public/sitemap.xml
+next-env.d.ts
+tsconfig.tsbuildinfo
+npm-debug.log*
+*.log
+
+# Env & OS junk
+.env*
+!.env.example
+.DS_Store
+Thumbs.db

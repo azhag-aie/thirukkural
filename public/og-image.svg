@@ -1,0 +1,45 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="og-title og-desc">
+  <title id="og-title">திருக்குறள் பிரபஞ்சம் — Thirukkural 3D Universe</title>
+  <desc id="og-desc">Interactive 3D exploration of 133 Athikarams and 1,330 Kurals across four cosmic worlds with Tamil commentaries.</desc>
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#050711"/>
+    </radialGradient>
+    <linearGradient id="goldOG" x1="20" y1="10" x2="100" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="45%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+    <linearGradient id="emeraldOG" x1="0" y1="0" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#059669" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bgGlow)"/>
+  <circle cx="240" cy="180" r="180" fill="#F59E0B" fill-opacity="0.08"/>
+  <circle cx="960" cy="460" r="220" fill="#10B981" fill-opacity="0.08"/>
+  <circle cx="900" cy="160" r="150" fill="#F43F5E" fill-opacity="0.07"/>
+  <!-- Centered Valluvar Ezhuthani emblem -->
+  <g transform="translate(120,195) scale(2)">
+    <path d="M26 88C16 74 14 54 22 37C30 20 48 11 67 13" stroke="url(#goldOG)" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.45"/>
+    <path d="M94 32C104 46 106 66 98 83C90 100 72 109 53 107" stroke="url(#emeraldOG)" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M60 18C53 18 49 23 51 28.5C52.5 32.5 59 33.5 65 32C73 30 79 36.5 78 46.5C77 56.5 69 63.5 59 64.5C49 65.5 42 72.5 44 82.5C45.5 89 53 93 60 102C67 93 74.5 89 76 82.5" stroke="url(#goldOG)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M55 95L60 108L65 95H55Z" fill="url(#goldOG)"/>
+    <line x1="48" y1="90" x2="72" y2="90" stroke="url(#goldOG)" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="84" cy="24" r="3.5" fill="#F59E0B"/>
+    <circle cx="34" cy="58" r="3" fill="#10B981"/>
+    <circle cx="84" cy="72" r="2.5" fill="#F43F5E"/>
+  </g>
+  <text x="415" y="275" fill="#FDE68A" font-family="Noto Serif Tamil, serif" font-size="60" font-weight="700">திருக்குறள் பிரபஞ்சம்</text>
+  <text x="415" y="340" fill="#F1F5F9" font-family="Inter, system-ui, sans-serif" font-size="40" font-weight="600">Thirukkural 3D Universe</text>
+  <text x="415" y="395" fill="#94A3B8" font-family="Inter, system-ui, sans-serif" font-size="24">133 Athikarams · 1,330 Kurals · 4 Interactive 3D Worlds</text>
+  <g transform="translate(415,435)" font-family="Inter, system-ui, sans-serif" font-size="18" font-weight="600">
+    <rect width="150" height="40" rx="20" fill="#F59E0B" fill-opacity="0.18" stroke="#F59E0B"/>
+    <text x="75" y="26" fill="#FDE68A" text-anchor="middle">Aram · அறம்</text>
+    <rect x="166" width="160" height="40" rx="20" fill="#10B981" fill-opacity="0.18" stroke="#10B981"/>
+    <text x="246" y="26" fill="#6EE7B7" text-anchor="middle">Porul · பொருள்</text>
+    <rect x="342" width="175" height="40" rx="20" fill="#F43F5E" fill-opacity="0.18" stroke="#F43F5E"/>
+    <text x="429" y="26" fill="#FDA4AF" text-anchor="middle">Inbam · இன்பம்</text>
+  </g>
+</svg>

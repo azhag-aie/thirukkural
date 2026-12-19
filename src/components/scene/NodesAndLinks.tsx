@@ -1,0 +1,760 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, ThreeEvent } from "@react-three/fiber";
+import * as THREE from "three";
+import type {
+  LifeStageId,
+  MotifId,
+  ThemeId,
+  UniverseIndex,
+  ViewMode,
+  VirtueId,
+} from "@/types/universe";
+import { THEMES } from "@/lib/themes";
+import type { HoverPayload } from "./UniverseCanvas";
+
+interface NodesAndLinksProps {
+  data: UniverseIndex;
+  mode: ViewMode;
+  theme: ThemeId;
+  selectedId: number | null;
+  hoveredId: number | null;
+  activeLifeStage: LifeStageId | null;
+  disabledVirtues: Set<VirtueId>;
+  activeMotif: MotifId | null;
+  searchHighlightIds: Set<number> | null;
+  moodHighlightIds: Set<number> | null;
+  trailIds: number[];
+  livePositionsRef: React.MutableRefObject<Float32Array>;
+  reducedMotion: boolean;
+  onSelectNode: (id: number) => void;
+  onHoverNode: (payload: HoverPayload | null) => void;
+}
+
+// Compute whether a chapter is detached when supporting virtues are switched off
+export function isChapterDetached(
+  dependencies: Partial<Record<VirtueId, number>>,
+  disabledVirtues: Set<VirtueId>
+): boolean {
+  if (disabledVirtues.size === 0) return false;
+  const entries = Object.entries(dependencies) as [VirtueId, number][];
+  if (entries.length === 0) return false;
+  let totalWeight = 0;
+  let remainingWeight = 0;
+  for (const [vid, w] of entries) {
+    totalWeight += w;
+    if (!disabledVirtues.has(vid)) {
+      remainingWeight += w;
+    }
+  }
+  if (totalWeight <= 0) return false;
+  return remainingWeight / totalWeight < 0.48;
+}
+
+export default function NodesAndLinks({
+  data,
+  mode,
+  theme,
+  selectedId,
+  hoveredId,
+  activeLifeStage,
+  disabledVirtues,
+  activeMotif,
+  searchHighlightIds,
+  moodHighlightIds,
+  trailIds,
+  livePositionsRef,
+  reducedMotion,
+  onSelectNode,
+  onHoverNode,
+}: NodesAndLinksProps) {
+  const palette = THEMES[theme];
+  const count = data.nodes.length;
+  const coreRef = useRef<THREE.InstancedMesh>(null);
+  const haloRef = useRef<THREE.InstancedMesh>(null);
+  const hitRef = useRef<THREE.InstancedMesh>(null);
+  const lineRef = useRef<THREE.LineSegments>(null);
+  const beaconGroupRef = useRef<THREE.Group>(null);
+  const beaconRingARef = useRef<THREE.Mesh>(null);
+  const beaconRingBRef = useRef<THREE.Mesh>(null);
+  const trailLineRef = useRef<THREE.LineSegments>(null);
+  const downPos = useRef<{ x: number; y: number } | null>(null);
+
+  // Reusable per-frame temporaries (zero allocations inside useFrame)
+  const tempObj = useMemo(() => new THREE.Object3D(), []);
+  const tempColor = useMemo(() => new THREE.Color(), []);
+  const dimColor = useMemo(() => new THREE.Color(), []);
+  const whiteColor = useMemo(() => new THREE.Color("#ffffff"), []);
+
+  // Persistent node simulation buffers (aliased into shared livePositionsRef)
+  const currentPos = livePositionsRef.current;
+
+  const currentScale = useMemo(() => new Float32Array(count).fill(1), [count]);
+
+  const driftDirs = useMemo(() => {
+    const arr = new Float32Array(count * 3);
+    data.nodes.forEach((n, i) => {
+      const a = n.id * 2.399963;
+      const x = Math.cos(a);
+      const z = Math.sin(a);
+      const y = 0.55 + ((n.id % 7) / 7) * 0.65;
+      const len = Math.hypot(x, y, z) || 1;
+      arr[i * 3] = x / len;
+      arr[i * 3 + 1] = y / len;
+      arr[i * 3 + 2] = z / len;
+    });
+    return arr;
+  }, [count, data.nodes]);
+
+  const idToIndex = useMemo(() => {
+    const m = new Map<number, number>();
+    data.nodes.forEach((n, i) => m.set(n.id, i));
+    return m;
+  }, [data.nodes]);
+
+  const virtueChapterSet = useMemo(
+    () => new Set(data.gravityWells.map((v) => v.chapterId)),
+    [data.gravityWells]
+  );
+
+  const motifById = useMemo(
+    () => new Map(data.ulluraiMotifs.map((m) => [m.id, m])),
+    [data.ulluraiMotifs]
+  );
+
+  const motifChapterSets = useMemo(() => {
+    const map = new Map<MotifId, Set<number>>();
+    data.ulluraiMotifs.forEach((m) => map.set(m.id, new Set(m.chapterIds)));
+    return map;
+  }, [data.ulluraiMotifs]);
+
+  const stageChapterSet = useMemo(() => {
+    if (!activeLifeStage) return null;
+    const st = data.lifeStages.find((s) => s.id === activeLifeStage);
+    return st ? new Set(st.chapters) : null;
+  }, [activeLifeStage, data.lifeStages]);
+
+  // Neighbor lookup for Neighborhood Spotlight when a node is selected
+  const selectedNeighborSet = useMemo(() => {
+    if (selectedId == null) return null;
+    const set = new Set<number>([selectedId]);
+    if (mode === "universe") {
+      for (const l of data.conceptLinks) {
+        if (l.source === selectedId) set.add(l.target);
+        if (l.target === selectedId) set.add(l.source);
+      }
+    } else if (mode === "gravity") {
+      for (const e of data.gravityEdges) {
+        if (disabledVirtues.has(e.virtueId)) continue;
+        if (e.source === selectedId) set.add(e.target);
+        if (e.target === selectedId) set.add(e.source);
+      }
+    } else if (mode === "ullurai") {
+      const selNode = data.nodes[idToIndex.get(selectedId) ?? 0];
+      for (const mId of selNode.motifs) {
+        motifChapterSets.get(mId)?.forEach((c) => set.add(c));
+      }
+    } else if (mode === "helix") {
+      for (const [s, t] of data.helixRungs) {
+        if (s === selectedId) set.add(t);
+        if (t === selectedId) set.add(s);
+      }
+      if (selectedId > 1) set.add(selectedId - 1);
+      if (selectedId < 133) set.add(selectedId + 1);
+    }
+    return set;
+  }, [selectedId, mode, data, idToIndex, disabledVirtues, motifChapterSets]);
+
+  const coreGeometry = useMemo(() => new THREE.IcosahedronGeometry(0.5, 2), []);
+  const haloGeometry = useMemo(() => new THREE.SphereGeometry(0.95, 14, 14), []);
+  // Larger invisible tap sphere for effortless thumb tapping on mobile
+  const hitGeometry = useMemo(() => new THREE.SphereGeometry(1.02, 8, 8), []);
+  const hitMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        colorWrite: false,
+      }),
+    []
+  );
+
+  // Breadcrumb trail LineSegments (Star-to-Star hop path)
+  const MAX_TRAIL_SEGMENTS = 12;
+  const trailPositions = useMemo(() => new Float32Array(MAX_TRAIL_SEGMENTS * 2 * 3), []);
+  const trailGeometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+    geo.setDrawRange(0, 0);
+    return geo;
+  }, [trailPositions]);
+  const trailMaterial = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: "#fbbf24",
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      }),
+    []
+  );
+
+  const coreMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        roughness: 0.28,
+        metalness: 0.22,
+        emissive: new THREE.Color("#111827"),
+        emissiveIntensity: 0.55,
+      }),
+    []
+  );
+
+  const haloMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uOpacity: { value: 0.58 },
+          uPower: { value: 2.8 },
+        },
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          varying vec3 vColor;
+          void main() {
+            #ifdef USE_INSTANCING_COLOR
+              vColor = instanceColor;
+            #else
+              vColor = vec3(1.0);
+            #endif
+            vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+            vNormal = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+            vViewDir = normalize(-mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uOpacity;
+          uniform float uPower;
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          varying vec3 vColor;
+          void main() {
+            float rim = clamp(dot(normalize(vNormal), normalize(vViewDir)), 0.0, 1.0);
+            float glow = pow(rim, uPower) * uOpacity;
+            if (glow < 0.01) discard;
+            gl_FragColor = vec4(vColor, glow);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    haloMaterial.blending = palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
+    haloMaterial.uniforms.uOpacity.value = palette.isLight ? 0.24 : 0.62;
+    haloMaterial.uniforms.uPower.value = palette.isLight ? 3.2 : 2.6;
+    haloMaterial.needsUpdate = true;
+    coreMaterial.emissiveIntensity = palette.isLight ? 0.14 : 0.62;
+    coreMaterial.needsUpdate = true;
+  }, [palette.isLight, haloMaterial, coreMaterial]);
+
+  // Max segment count across all 4 modes
+  const MAX_SEGMENTS = 240;
+  const linePositions = useMemo(() => new Float32Array(MAX_SEGMENTS * 2 * 3), []);
+  const lineColors = useMemo(() => new Float32Array(MAX_SEGMENTS * 2 * 3), []);
+  const lineGeometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(linePositions, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(lineColors, 3));
+    geo.setDrawRange(0, 0);
+    return geo;
+  }, [linePositions, lineColors]);
+
+  const lineMaterial = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    lineMaterial.blending = palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
+    lineMaterial.opacity = palette.linkOpacity + 0.18;
+    lineMaterial.needsUpdate = true;
+  }, [palette, lineMaterial]);
+
+  // Precompute active edge lists per mode
+  const activeEdges = useMemo(() => {
+    const list: Array<{
+      aIdx: number;
+      bPos?: [number, number, number];
+      bIdx?: number;
+      colorHex: string;
+      intensity: number;
+    }> = [];
+
+    if (mode === "universe") {
+      for (const link of data.conceptLinks) {
+        const aIdx = idToIndex.get(link.source);
+        const bIdx = idToIndex.get(link.target);
+        if (aIdx == null || bIdx == null) continue;
+        const hit =
+          selectedId === link.source ||
+          selectedId === link.target ||
+          hoveredId === link.source ||
+          hoveredId === link.target;
+        const base = link.crossPaal ? (palette.isLight ? "#475569" : "#94a3b8") : palette.paal[data.nodes[aIdx].paalKey];
+        list.push({
+          aIdx,
+          bIdx,
+          colorHex: hit ? "#fbbf24" : base,
+          intensity: hit ? 1.0 : link.crossPaal ? 0.55 : 0.34,
+        });
+      }
+    } else if (mode === "helix") {
+      for (const [s, t] of data.helixRungs) {
+        const aIdx = idToIndex.get(s);
+        const bIdx = idToIndex.get(t);
+        if (aIdx == null || bIdx == null) continue;
+        const na = data.nodes[aIdx];
+        const inStage = !stageChapterSet || stageChapterSet.has(s) || stageChapterSet.has(t);
+        list.push({
+          aIdx,
+          bIdx,
+          colorHex: palette.paal[na.paalKey],
+          intensity: inStage ? 0.72 : 0.12,
+        });
+      }
+    } else if (mode === "gravity") {
+      for (const edge of data.gravityEdges) {
+        if (disabledVirtues.has(edge.virtueId)) continue;
+        const aIdx = idToIndex.get(edge.source);
+        const bIdx = idToIndex.get(edge.target);
+        if (aIdx == null || bIdx == null) continue;
+        const well = data.gravityWells.find((w) => w.id === edge.virtueId);
+        const targetDetached = isChapterDetached(data.nodes[bIdx].dependencies, disabledVirtues);
+        if (targetDetached) continue;
+        list.push({
+          aIdx,
+          bIdx,
+          colorHex: well?.color ?? "#f59e0b",
+          intensity: 0.38 + edge.weight * 0.45,
+        });
+      }
+    } else if (mode === "ullurai") {
+      for (const m of data.ulluraiMotifs) {
+        const isActive = !activeMotif || activeMotif === m.id;
+        for (const chId of m.chapterIds) {
+          const aIdx = idToIndex.get(chId);
+          if (aIdx == null) continue;
+          list.push({
+            aIdx,
+            bPos: m.pos,
+            colorHex: m.color,
+            intensity: activeMotif === m.id ? 0.95 : isActive ? 0.42 : 0.08,
+          });
+        }
+      }
+    }
+
+    return list.slice(0, MAX_SEGMENTS);
+  }, [
+    mode,
+    data,
+    idToIndex,
+    selectedId,
+    hoveredId,
+    palette,
+    stageChapterSet,
+    disabledVirtues,
+    activeMotif,
+  ]);
+
+  // Explicit disposal on unmount
+  useEffect(() => {
+    return () => {
+      coreGeometry.dispose();
+      haloGeometry.dispose();
+      hitGeometry.dispose();
+      hitMaterial.dispose();
+      coreMaterial.dispose();
+      haloMaterial.dispose();
+      lineGeometry.dispose();
+      lineMaterial.dispose();
+      trailGeometry.dispose();
+      trailMaterial.dispose();
+    };
+  }, [
+    coreGeometry,
+    haloGeometry,
+    hitGeometry,
+    hitMaterial,
+    coreMaterial,
+    haloMaterial,
+    lineGeometry,
+    lineMaterial,
+    trailGeometry,
+    trailMaterial,
+  ]);
+
+  // Update node colors & materials imperatively whenever selection/filter/theme changes
+  useEffect(() => {
+    const core = coreRef.current;
+    const halo = haloRef.current;
+    if (!core || !halo) return;
+
+    dimColor.set(palette.paalDim);
+    const activeMotifSet = activeMotif ? motifChapterSets.get(activeMotif) ?? null : null;
+    const activeMotifColor = activeMotif ? motifById.get(activeMotif)?.color : null;
+
+    data.nodes.forEach((n, i) => {
+      const isSelected = selectedId === n.id;
+      const isHovered = hoveredId === n.id;
+      const isSearchHit = !searchHighlightIds || searchHighlightIds.has(n.id);
+      const isMoodHit = !moodHighlightIds || moodHighlightIds.has(n.id);
+      const isStageHit = mode !== "helix" || !stageChapterSet || stageChapterSet.has(n.id);
+      const isMotifHit = mode !== "ullurai" || !activeMotifSet || activeMotifSet.has(n.id);
+      const isNeighborHit = !selectedNeighborSet || selectedNeighborSet.has(n.id);
+      const isVirtueDisabled =
+        mode === "gravity" &&
+        data.gravityWells.some((w) => w.chapterId === n.id && disabledVirtues.has(w.id));
+      const isDetached = mode === "gravity" && isChapterDetached(n.dependencies, disabledVirtues);
+
+      tempColor.set(palette.paal[n.paalKey]);
+
+      if (mode === "ullurai" && activeMotifSet && activeMotifSet.has(n.id) && activeMotifColor) {
+        tempColor.set(activeMotifColor);
+      } else if (isVirtueDisabled) {
+        tempColor.copy(dimColor);
+      } else if (isDetached) {
+        tempColor.lerp(whiteColor, palette.isLight ? 0.1 : 0.28);
+      }
+
+      const highlighted = isSelected || isHovered;
+      const dimmed =
+        (!isSearchHit || !isMoodHit || !isStageHit || !isMotifHit || !isNeighborHit) &&
+        !highlighted;
+
+      if (dimmed) {
+        tempColor.lerp(dimColor, 0.8);
+      } else if (highlighted) {
+        tempColor.lerp(whiteColor, palette.isLight ? 0.08 : 0.36);
+      }
+
+      core.setColorAt(i, tempColor);
+      halo.setColorAt(i, tempColor);
+    });
+
+    if (core.instanceColor) core.instanceColor.needsUpdate = true;
+    if (halo.instanceColor) halo.instanceColor.needsUpdate = true;
+  }, [
+    data.nodes,
+    data.gravityWells,
+    mode,
+    palette,
+    selectedId,
+    hoveredId,
+    searchHighlightIds,
+    moodHighlightIds,
+    selectedNeighborSet,
+    stageChapterSet,
+    activeMotif,
+    motifChapterSets,
+    motifById,
+    disabledVirtues,
+    tempColor,
+    dimColor,
+    whiteColor,
+  ]);
+
+  useFrame((state, rawDelta) => {
+    const core = coreRef.current;
+    const halo = haloRef.current;
+    const lineSegs = lineRef.current;
+    if (!core || !halo) return;
+
+    const delta = Math.min(rawDelta, 0.05);
+    const t = state.clock.elapsedTime;
+    const lerpFactor = reducedMotion ? 1 : 1 - Math.exp(-delta * 4.4);
+    const activeMotifSet = activeMotif ? motifChapterSets.get(activeMotif) ?? null : null;
+
+    for (let i = 0; i < count; i++) {
+      const node = data.nodes[i];
+      const base = node.coords[mode];
+      let tx = base[0];
+      let ty = base[1];
+      let tz = base[2];
+
+      // Subtle living motion
+      if (!reducedMotion) {
+        if (mode === "universe") {
+          const gentleOrbit = Math.sin(t * 0.25 + node.id * 0.4) * 0.22;
+          ty += gentleOrbit;
+        } else if (mode === "ullurai") {
+          ty += Math.sin(t * 0.8 + node.id * 0.55) * 0.2;
+        } else if (mode === "gravity") {
+          const well = data.gravityWells.find((w) => w.chapterId === node.id);
+          if (well && disabledVirtues.has(well.id)) {
+            ty = -0.3;
+          } else if (isChapterDetached(node.dependencies, disabledVirtues)) {
+            const driftDist = 5.5 + (node.id % 5) * 1.15;
+            const wave = Math.sin(t * 0.9 + node.id) * 0.9;
+            tx += driftDirs[i * 3] * (driftDist + wave);
+            ty += driftDirs[i * 3 + 1] * (driftDist * 1.15 + wave * 0.6);
+            tz += driftDirs[i * 3 + 2] * (driftDist + wave);
+          }
+        }
+      } else if (mode === "gravity") {
+        const well = data.gravityWells.find((w) => w.chapterId === node.id);
+        if (well && disabledVirtues.has(well.id)) {
+          ty = -0.3;
+        } else if (isChapterDetached(node.dependencies, disabledVirtues)) {
+          const driftDist = 5.5 + (node.id % 5) * 1.15;
+          tx += driftDirs[i * 3] * driftDist;
+          ty += driftDirs[i * 3 + 1] * driftDist * 1.15;
+          tz += driftDirs[i * 3 + 2] * driftDist;
+        }
+      }
+
+      const px = THREE.MathUtils.lerp(currentPos[i * 3], tx, lerpFactor);
+      const py = THREE.MathUtils.lerp(currentPos[i * 3 + 1], ty, lerpFactor);
+      const pz = THREE.MathUtils.lerp(currentPos[i * 3 + 2], tz, lerpFactor);
+      currentPos[i * 3] = px;
+      currentPos[i * 3 + 1] = py;
+      currentPos[i * 3 + 2] = pz;
+
+      const isSelected = selectedId === node.id;
+      const isHovered = hoveredId === node.id;
+      const isVirtueAnchor = mode === "gravity" && virtueChapterSet.has(node.id);
+      const isSearchHit = !searchHighlightIds || searchHighlightIds.has(node.id);
+      const isMoodHit = !moodHighlightIds || moodHighlightIds.has(node.id);
+      const isStageHit = mode !== "helix" || !stageChapterSet || stageChapterSet.has(node.id);
+      const isMotifHit = mode !== "ullurai" || !activeMotifSet || activeMotifSet.has(node.id);
+      const isNeighborHit = !selectedNeighborSet || selectedNeighborSet.has(node.id);
+
+      let targetScale = 1.0;
+      if (isVirtueAnchor) targetScale = 1.68;
+      if (isSelected) targetScale = 2.0;
+      else if (isHovered) targetScale = 1.58;
+      else if (
+        (searchHighlightIds && isSearchHit) ||
+        (moodHighlightIds && isMoodHit) ||
+        (mode === "helix" && stageChapterSet && isStageHit) ||
+        (mode === "ullurai" && activeMotifSet && isMotifHit) ||
+        (selectedNeighborSet && isNeighborHit)
+      ) {
+        targetScale = 1.3;
+      } else if (!isSearchHit || !isMoodHit || !isStageHit || !isMotifHit || !isNeighborHit) {
+        targetScale = 0.58;
+      }
+
+      const s = THREE.MathUtils.lerp(currentScale[i], targetScale, lerpFactor);
+      currentScale[i] = s;
+
+      tempObj.position.set(px, py, pz);
+      tempObj.scale.setScalar(s);
+      tempObj.rotation.set(0, 0, 0);
+      tempObj.updateMatrix();
+      core.setMatrixAt(i, tempObj.matrix);
+
+      if (hitRef.current) {
+        tempObj.scale.setScalar(Math.max(1.0, s));
+        tempObj.updateMatrix();
+        hitRef.current.setMatrixAt(i, tempObj.matrix);
+      }
+
+      tempObj.scale.setScalar(s * (isSelected || isHovered ? 2.25 : isVirtueAnchor ? 1.95 : 1.55));
+      tempObj.updateMatrix();
+      halo.setMatrixAt(i, tempObj.matrix);
+    }
+
+    core.instanceMatrix.needsUpdate = true;
+    halo.instanceMatrix.needsUpdate = true;
+    if (hitRef.current) hitRef.current.instanceMatrix.needsUpdate = true;
+
+    // Update pulsing double orbital SelectionBeacon at live selected node coords
+    if (beaconGroupRef.current) {
+      if (selectedId != null) {
+        const sIdx = idToIndex.get(selectedId);
+        if (sIdx != null) {
+          beaconGroupRef.current.visible = true;
+          beaconGroupRef.current.position.set(
+            currentPos[sIdx * 3],
+            currentPos[sIdx * 3 + 1],
+            currentPos[sIdx * 3 + 2]
+          );
+          const pulse = reducedMotion ? 1 : 1 + Math.sin(t * 3.1) * 0.1;
+          if (beaconRingARef.current) {
+            beaconRingARef.current.scale.setScalar(pulse);
+            if (!reducedMotion) beaconRingARef.current.rotation.z += delta * 0.65;
+          }
+          if (beaconRingBRef.current) {
+            beaconRingBRef.current.scale.setScalar(pulse * 1.16);
+            if (!reducedMotion) beaconRingBRef.current.rotation.y -= delta * 0.5;
+          }
+        }
+      } else {
+        beaconGroupRef.current.visible = false;
+      }
+    }
+
+    // Update breadcrumb trail connecting visited nodes in order
+    if (trailLineRef.current) {
+      let tPtr = 0;
+      for (let k = 0; k < trailIds.length - 1 && tPtr < MAX_TRAIL_SEGMENTS * 2; k++) {
+        const aIdx = idToIndex.get(trailIds[k]);
+        const bIdx = idToIndex.get(trailIds[k + 1]);
+        if (aIdx == null || bIdx == null) continue;
+        trailPositions[tPtr * 3] = currentPos[aIdx * 3];
+        trailPositions[tPtr * 3 + 1] = currentPos[aIdx * 3 + 1];
+        trailPositions[tPtr * 3 + 2] = currentPos[aIdx * 3 + 2];
+        trailPositions[(tPtr + 1) * 3] = currentPos[bIdx * 3];
+        trailPositions[(tPtr + 1) * 3 + 1] = currentPos[bIdx * 3 + 1];
+        trailPositions[(tPtr + 1) * 3 + 2] = currentPos[bIdx * 3 + 2];
+        tPtr += 2;
+      }
+      trailGeometry.setDrawRange(0, tPtr);
+      (trailGeometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Update dynamic line segments from morphed node positions
+    if (lineSegs) {
+      let ptr = 0;
+      for (let e = 0; e < activeEdges.length; e++) {
+        const edge = activeEdges[e];
+        const a3 = edge.aIdx * 3;
+        linePositions[ptr * 3] = currentPos[a3];
+        linePositions[ptr * 3 + 1] = currentPos[a3 + 1];
+        linePositions[ptr * 3 + 2] = currentPos[a3 + 2];
+
+        if (edge.bPos) {
+          linePositions[(ptr + 1) * 3] = edge.bPos[0];
+          linePositions[(ptr + 1) * 3 + 1] = edge.bPos[1];
+          linePositions[(ptr + 1) * 3 + 2] = edge.bPos[2];
+        } else if (edge.bIdx != null) {
+          const b3 = edge.bIdx * 3;
+          linePositions[(ptr + 1) * 3] = currentPos[b3];
+          linePositions[(ptr + 1) * 3 + 1] = currentPos[b3 + 1];
+          linePositions[(ptr + 1) * 3 + 2] = currentPos[b3 + 2];
+        }
+
+        tempColor.set(edge.colorHex).multiplyScalar(edge.intensity);
+        lineColors[ptr * 3] = tempColor.r;
+        lineColors[ptr * 3 + 1] = tempColor.g;
+        lineColors[ptr * 3 + 2] = tempColor.b;
+        lineColors[(ptr + 1) * 3] = tempColor.r;
+        lineColors[(ptr + 1) * 3 + 1] = tempColor.g;
+        lineColors[(ptr + 1) * 3 + 2] = tempColor.b;
+        ptr += 2;
+      }
+      lineGeometry.setDrawRange(0, ptr);
+      (lineGeometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      (lineGeometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    }
+  });
+
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    downPos.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    if (downPos.current) {
+      const dist = Math.hypot(e.clientX - downPos.current.x, e.clientY - downPos.current.y);
+      if (dist > 8) return; // Ignore orbit drag releases
+    }
+    if (e.instanceId == null) return;
+    const node = data.nodes[e.instanceId];
+    if (node) onSelectNode(node.id);
+  };
+
+  const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation();
+    if (e.instanceId == null) return;
+    const node = data.nodes[e.instanceId];
+    if (!node) return;
+    document.body.style.cursor = "pointer";
+    onHoverNode({ id: node.id, x: e.clientX, y: e.clientY });
+  };
+
+  const handlePointerOut = () => {
+    document.body.style.cursor = "auto";
+    onHoverNode(null);
+  };
+
+  const selectedAccent =
+    selectedId != null
+      ? palette.paal[data.nodes[idToIndex.get(selectedId) ?? 0].paalKey]
+      : "#fbbf24";
+
+  return (
+    <group>
+      <lineSegments
+        ref={lineRef}
+        geometry={lineGeometry}
+        material={lineMaterial}
+        frustumCulled={false}
+      />
+      <lineSegments
+        ref={trailLineRef}
+        geometry={trailGeometry}
+        material={trailMaterial}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={haloRef}
+        args={[haloGeometry, haloMaterial, count]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={coreRef}
+        args={[coreGeometry, coreMaterial, count]}
+        frustumCulled={false}
+      />
+      {/* Invisible expanded tap targets for effortless mobile touch selection */}
+      <instancedMesh
+        ref={hitRef}
+        args={[hitGeometry, hitMaterial, count]}
+        frustumCulled={false}
+        onPointerDown={handlePointerDown}
+        onClick={handleClick}
+        onPointerMove={handlePointerMove}
+        onPointerOut={handlePointerOut}
+      />
+      {/* Pulsing double orbital beacon around the selected interactive node */}
+      <group ref={beaconGroupRef} visible={false}>
+        <mesh ref={beaconRingARef} rotation={[Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.55, 1.72, 48]} />
+          <meshBasicMaterial
+            color={selectedAccent}
+            transparent
+            opacity={0.95}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+        <mesh ref={beaconRingBRef} rotation={[Math.PI / 3, Math.PI / 5, 0]}>
+          <ringGeometry args={[1.88, 2.0, 48]} />
+          <meshBasicMaterial
+            color={palette.isLight ? "#0f172a" : "#ffffff"}
+            transparent
+            opacity={0.55}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
