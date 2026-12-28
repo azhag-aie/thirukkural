@@ -11,7 +11,7 @@ import type {
   VirtueId,
 } from "@/types/universe";
 import { isChapterDetached } from "@/components/scene/NodesAndLinks";
-import UniverseCanvas, { type HoverPayload } from "@/components/scene/UniverseCanvas";
+import UniverseCanvas from "@/components/scene/UniverseCanvas";
 import TopBar from "@/components/hud/TopBar";
 import MoodBar from "@/components/hud/MoodBar";
 import ModeDock from "@/components/hud/ModeDock";
@@ -26,7 +26,8 @@ export default function UniverseExperience() {
   const [theme, setTheme] = useState<ThemeId>("cosmic-dark");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [highlightKural, setHighlightKural] = useState<number | null>(null);
-  const [hoverPayload, setHoverPayload] = useState<HoverPayload | null>(null);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const [previewNodeId, setPreviewNodeId] = useState<number | null>(null);
   const [activeLifeStage, setActiveLifeStage] = useState<LifeStageId | null>(null);
   const [disabledVirtues, setDisabledVirtues] = useState<Set<VirtueId>>(() => new Set());
   const [activeMotif, setActiveMotif] = useState<MotifId | null>(null);
@@ -39,6 +40,58 @@ export default function UniverseExperience() {
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const hoverCardRef = useRef<HTMLDivElement | null>(null);
+  const hoverLeaveTimerRef = useRef<number | null>(null);
+  const pointerInCardRef = useRef(false);
+
+  const clearHoverLeaveTimer = useCallback(() => {
+    if (hoverLeaveTimerRef.current != null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+  }, []);
+
+  const schedulePreviewClose = useCallback(() => {
+    clearHoverLeaveTimer();
+    hoverLeaveTimerRef.current = window.setTimeout(() => {
+      if (!pointerInCardRef.current) {
+        setPreviewNodeId(null);
+      }
+      hoverLeaveTimerRef.current = null;
+    }, 250);
+  }, [clearHoverLeaveTimer]);
+
+  const handleHoverNode = useCallback(
+    (id: number | null) => {
+      setHoveredId(id);
+      if (id != null) {
+        clearHoverLeaveTimer();
+        setPreviewNodeId(id);
+      } else {
+        schedulePreviewClose();
+      }
+    },
+    [clearHoverLeaveTimer, schedulePreviewClose]
+  );
+
+  const handleCardPointerEnter = useCallback(() => {
+    pointerInCardRef.current = true;
+    clearHoverLeaveTimer();
+  }, [clearHoverLeaveTimer]);
+
+  const handleCardPointerLeave = useCallback(() => {
+    pointerInCardRef.current = false;
+    schedulePreviewClose();
+  }, [schedulePreviewClose]);
+
+  const handleDismissPreview = useCallback(() => {
+    clearHoverLeaveTimer();
+    pointerInCardRef.current = false;
+    setHoveredId(null);
+    setPreviewNodeId(null);
+  }, [clearHoverLeaveTimer]);
+
+  useEffect(() => () => clearHoverLeaveTimer(), [clearHoverLeaveTimer]);
 
   // Sync theme to document root for CSS variables
   useEffect(() => {
@@ -71,7 +124,9 @@ export default function UniverseExperience() {
       const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
 
       if (e.key === "Escape") {
-        if (lanternMode) {
+        if (previewNodeId != null) {
+          handleDismissPreview();
+        } else if (lanternMode) {
           setLanternMode(false);
         } else if (selectedId != null) {
           setSelectedId(null);
@@ -96,7 +151,7 @@ export default function UniverseExperience() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lanternMode, selectedId, activeMotif, activeLifeStage]);
+  }, [previewNodeId, handleDismissPreview, lanternMode, selectedId, activeMotif, activeLifeStage]);
 
   const nodeById = useMemo(
     () => new Map(UNIVERSE_DATA.nodes.map((n) => [n.id, n])),
@@ -104,7 +159,10 @@ export default function UniverseExperience() {
   );
 
   const selectedNode = selectedId != null ? nodeById.get(selectedId) ?? null : null;
-  const hoveredNode = hoverPayload ? nodeById.get(hoverPayload.id) ?? null : null;
+  const previewNode =
+    previewNodeId != null && previewNodeId !== selectedId
+      ? nodeById.get(previewNodeId) ?? null
+      : null;
 
   // Connected neighbor chapters for Star-to-Star Hopping inside KuralDrawer
   const connectedChapters = useMemo<ConnectedChapter[]>(() => {
@@ -158,11 +216,12 @@ export default function UniverseExperience() {
 
   const handleSelectNode = useCallback(
     (id: number) => {
+      handleDismissPreview();
       setSelectedId(id);
       setHighlightKural(null);
       pushTrail(id);
     },
-    [pushTrail]
+    [handleDismissPreview, pushTrail]
   );
 
   const handleSelectSearchResult = useCallback(
@@ -201,10 +260,11 @@ export default function UniverseExperience() {
 
   const handleChangeMode = useCallback((m: ViewMode) => {
     setMode(m);
-    setHoverPayload(null);
-  }, []);
+    handleDismissPreview();
+  }, [handleDismissPreview]);
 
   const handleResetCamera = useCallback(() => {
+    handleDismissPreview();
     setLanternMode(false);
     setSelectedId(null);
     setHighlightKural(null);
@@ -212,7 +272,7 @@ export default function UniverseExperience() {
     setActiveMood(null);
     setMoodHighlightIds(null);
     setResetSignal((s) => s + 1);
-  }, []);
+  }, [handleDismissPreview]);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden">
@@ -222,7 +282,10 @@ export default function UniverseExperience() {
         mode={mode}
         theme={theme}
         selectedId={selectedId}
-        hoveredId={hoverPayload?.id ?? null}
+        hoveredId={hoveredId}
+        previewNodeId={previewNodeId}
+        connectedChapters={connectedChapters}
+        hoverCardRef={hoverCardRef}
         activeLifeStage={activeLifeStage}
         disabledVirtues={disabledVirtues}
         activeMotif={activeMotif}
@@ -235,7 +298,7 @@ export default function UniverseExperience() {
         reducedMotion={reducedMotion}
         onSelectNode={handleSelectNode}
         onSelectKural={setHighlightKural}
-        onHoverNode={setHoverPayload}
+        onHoverNode={handleHoverNode}
         onSelectMotif={setActiveMotif}
       />
 
@@ -275,10 +338,13 @@ export default function UniverseExperience() {
       />
 
       <NodeTooltip
-        node={hoveredNode}
-        x={hoverPayload?.x ?? 0}
-        y={hoverPayload?.y ?? 0}
+        ref={hoverCardRef}
+        node={lanternMode ? null : previewNode}
         theme={theme}
+        onOpenChapter={handleSelectNode}
+        onDismiss={handleDismissPreview}
+        onPointerEnter={handleCardPointerEnter}
+        onPointerLeave={handleCardPointerLeave}
       />
 
       <KuralDrawer

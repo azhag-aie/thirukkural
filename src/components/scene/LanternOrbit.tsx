@@ -150,7 +150,7 @@ export default function LanternOrbit({
     }
 
     const r = ORBIT_RADIUS * (0.25 + 0.75 * visibility.current);
-    spokeMat.opacity = (palette.isLight ? 0.55 : 0.48) * visibility.current;
+    spokeMat.opacity = (palette.isLight ? 0.42 : 0.32) * visibility.current;
 
     for (let i = 0; i < LANTERN_COUNT; i++) {
       const kNum = node.kuralStart + i;
@@ -213,11 +213,11 @@ export default function LanternOrbit({
     <group ref={groupRef} visible={false}>
       {/* Faint golden orbit halo guide ring */}
       <mesh rotation={[Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[ORBIT_RADIUS - 0.03, ORBIT_RADIUS + 0.03, 64]} />
+        <ringGeometry args={[ORBIT_RADIUS - 0.015, ORBIT_RADIUS + 0.015, 72]} />
         <meshBasicMaterial
           color={accent}
           transparent
-          opacity={palette.isLight ? 0.35 : 0.28}
+          opacity={palette.isLight ? 0.28 : 0.22}
           side={THREE.DoubleSide}
           depthWrite={false}
         />

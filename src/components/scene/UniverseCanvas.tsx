@@ -14,17 +14,12 @@ import type {
   VirtueId,
 } from "@/types/universe";
 import { THEMES } from "@/lib/themes";
+import type { ConnectedChapter } from "@/components/hud/KuralDrawer";
 import NodesAndLinks from "./NodesAndLinks";
 import UniverseBackdrop from "./UniverseBackdrop";
 import GravityGrid from "./GravityGrid";
 import UlluraiMirror from "./UlluraiMirror";
 import LanternOrbit from "./LanternOrbit";
-
-export interface HoverPayload {
-  id: number;
-  x: number;
-  y: number;
-}
 
 interface UniverseCanvasProps {
   data: UniverseIndex;
@@ -32,6 +27,9 @@ interface UniverseCanvasProps {
   theme: ThemeId;
   selectedId: number | null;
   hoveredId: number | null;
+  previewNodeId: number | null;
+  connectedChapters: ConnectedChapter[];
+  hoverCardRef: React.RefObject<HTMLDivElement | null>;
   activeLifeStage: LifeStageId | null;
   disabledVirtues: Set<VirtueId>;
   activeMotif: MotifId | null;
@@ -44,7 +42,7 @@ interface UniverseCanvasProps {
   reducedMotion: boolean;
   onSelectNode: (id: number) => void;
   onSelectKural: (kuralNumber: number) => void;
-  onHoverNode: (payload: HoverPayload | null) => void;
+  onHoverNode: (id: number | null) => void;
   onSelectMotif: (id: MotifId | null) => void;
 }
 
@@ -59,6 +57,8 @@ function CameraRig({
   data,
   mode,
   selectedId,
+  previewNodeId,
+  connectedChapters,
   lanternMode,
   activeLifeStage,
   activeMotif,
@@ -66,17 +66,23 @@ function CameraRig({
   reducedMotion,
   livePositionsRef,
   focusPinRef,
+  hoverCardRef,
+  neighborPinRefs,
 }: {
   data: UniverseIndex;
   mode: ViewMode;
   selectedId: number | null;
+  previewNodeId: number | null;
+  connectedChapters: ConnectedChapter[];
   lanternMode: boolean;
   activeLifeStage: LifeStageId | null;
   activeMotif: MotifId | null;
   resetSignal: number;
   reducedMotion: boolean;
   livePositionsRef: React.MutableRefObject<Float32Array>;
-  focusPinRef: React.RefObject<HTMLDivElement | null>;
+  focusPinRef: React.RefObject<HTMLButtonElement | null>;
+  hoverCardRef: React.RefObject<HTMLDivElement | null>;
+  neighborPinRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
 }) {
   const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -91,6 +97,7 @@ function CameraRig({
   const liveNodeVec = useRef(new THREE.Vector3());
   const rightVec = useRef(new THREE.Vector3());
   const upVec = useRef(new THREE.Vector3());
+  const placedBoxes = useRef<Array<{ x: number; y: number }>>([]);
 
   const idToIndex = useMemo(() => {
     const m = new Map<number, number>();
@@ -223,11 +230,21 @@ function CameraRig({
       }
     }
 
-    // Update projected 2D floating mini-pin directly via DOM style (zero React re-renders!)
+    // Update projected 2D clickable pins & steady hover card directly via DOM style (zero React re-renders)
+    const isMobile = size.width < 768;
+    const safeTop = 88;
+    const safeBottom = size.height - (isMobile ? 164 : 124);
+    const safeLeft = 16;
+    const safeRight = selectedId != null && !isMobile ? size.width - 462 : size.width - 18;
+    const placed = placedBoxes.current;
+    placed.length = 0;
+
+    // 1. Selected chapter clickable floating pin
     const pin = focusPinRef.current;
     if (pin) {
       if (selectedId == null || lanternMode) {
         pin.style.opacity = "0";
+        pin.style.pointerEvents = "none";
       } else {
         const idx = idToIndex.get(selectedId);
         if (idx != null) {
@@ -239,11 +256,101 @@ function CameraRig({
           const sy = (-projVec.current.y * 0.5 + 0.5) * size.height;
           if (behind || sx < -40 || sx > size.width + 40 || sy < -40 || sy > size.height + 40) {
             pin.style.opacity = "0";
+            pin.style.pointerEvents = "none";
           } else {
+            const cx = THREE.MathUtils.clamp(sx, safeLeft + 88, Math.max(safeLeft + 88, safeRight - 88));
+            const cy = THREE.MathUtils.clamp(sy, safeTop + 34, Math.max(safeTop + 34, safeBottom));
             pin.style.opacity = "1";
-            pin.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
+            pin.style.pointerEvents = "auto";
+            pin.style.transform = `translate3d(${cx}px, ${cy}px, 0) translate(-50%, -100%)`;
+            placed.push({ x: cx, y: cy - 18 });
           }
         }
+      }
+    }
+
+    // 2. Steady clickable Athikaram hover preview card anchored to projected 3D node
+    const hoverCard = hoverCardRef.current;
+    if (hoverCard) {
+      const showPreview = previewNodeId != null && !lanternMode && previewNodeId !== selectedId;
+      if (!showPreview) {
+        hoverCard.style.opacity = "0";
+        hoverCard.style.pointerEvents = "none";
+      } else {
+        const idx = idToIndex.get(previewNodeId);
+        if (idx != null) {
+          const posArr = livePositionsRef.current;
+          projVec.current.set(posArr[idx * 3], posArr[idx * 3 + 1], posArr[idx * 3 + 2]);
+          projVec.current.project(camera);
+          const behind = projVec.current.z > 1 || projVec.current.z < -1;
+          if (behind) {
+            hoverCard.style.opacity = "0";
+            hoverCard.style.pointerEvents = "none";
+          } else {
+            const cardW = 264;
+            const cardH = 210;
+            const sx = (projVec.current.x * 0.5 + 0.5) * size.width;
+            const sy = (-projVec.current.y * 0.5 + 0.5) * size.height;
+            // Place cleanly beside the node (flip left if right side runs close to drawer/edge)
+            const preferLeft = sx + 22 + cardW > safeRight;
+            const rawX = preferLeft ? sx - cardW - 20 : sx + 20;
+            const rawY = sy - cardH * 0.45;
+            const cx = THREE.MathUtils.clamp(rawX, safeLeft, Math.max(safeLeft, safeRight - cardW));
+            const cy = THREE.MathUtils.clamp(rawY, safeTop, Math.max(safeTop, safeBottom - cardH));
+            hoverCard.style.opacity = "1";
+            hoverCard.style.pointerEvents = "auto";
+            hoverCard.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+          }
+        }
+      }
+    }
+
+    // 3. Up to 6 clickable connected-neighbor mini-pins with collision avoidance
+    const showNeighbors = selectedId != null && !lanternMode && !isMobile;
+    for (let i = 0; i < 6; i++) {
+      const el = neighborPinRefs.current[i];
+      if (!el) continue;
+      const neighbor = showNeighbors ? connectedChapters[i] : undefined;
+      if (!neighbor) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        continue;
+      }
+      const nIdx = idToIndex.get(neighbor.id);
+      if (nIdx == null) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+        continue;
+      }
+      const posArr = livePositionsRef.current;
+      projVec.current.set(posArr[nIdx * 3], posArr[nIdx * 3 + 1] + 0.95, posArr[nIdx * 3 + 2]);
+      projVec.current.project(camera);
+      const behind = projVec.current.z > 1 || projVec.current.z < -1;
+      const sx = (projVec.current.x * 0.5 + 0.5) * size.width;
+      const sy = (-projVec.current.y * 0.5 + 0.5) * size.height;
+      const inBounds =
+        !behind &&
+        sx >= safeLeft + 46 &&
+        sx <= safeRight - 46 &&
+        sy >= safeTop + 26 &&
+        sy <= safeBottom;
+      let collides = false;
+      if (inBounds) {
+        for (let p = 0; p < placed.length; p++) {
+          if (Math.abs(sx - placed[p].x) < 118 && Math.abs(sy - placed[p].y) < 34) {
+            collides = true;
+            break;
+          }
+        }
+      }
+      if (!inBounds || collides) {
+        el.style.opacity = "0";
+        el.style.pointerEvents = "none";
+      } else {
+        el.style.opacity = "0.94";
+        el.style.pointerEvents = "auto";
+        el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
+        placed.push({ x: sx, y: sy });
       }
     }
   });
@@ -292,6 +399,9 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
     theme,
     selectedId,
     hoveredId,
+    previewNodeId,
+    connectedChapters,
+    hoverCardRef,
     activeLifeStage,
     disabledVirtues,
     activeMotif,
@@ -310,7 +420,8 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
 
   const palette = THEMES[theme];
   const [contextLost, setContextLost] = useState(false);
-  const focusPinRef = useRef<HTMLDivElement | null>(null);
+  const focusPinRef = useRef<HTMLButtonElement | null>(null);
+  const neighborPinRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const lanternLabelRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Shared Float32Array updated every frame by NodesAndLinks and read live by CameraRig
@@ -426,6 +537,8 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
           data={data}
           mode={mode}
           selectedId={selectedId}
+          previewNodeId={previewNodeId}
+          connectedChapters={connectedChapters}
           lanternMode={lanternMode}
           activeLifeStage={activeLifeStage}
           activeMotif={activeMotif}
@@ -433,6 +546,8 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
           reducedMotion={reducedMotion}
           livePositionsRef={livePositionsRef}
           focusPinRef={focusPinRef}
+          hoverCardRef={hoverCardRef}
+          neighborPinRefs={neighborPinRefs}
         />
       </Canvas>
 
@@ -459,28 +574,63 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
         );
       })}
 
-      {/* Projected 2D floating mini-pin locked onto the live selected 3D node */}
-      <div
+      {/* Up to 6 clickable connected-neighbor mini-pins for effortless star-to-star hopping */}
+      {Array.from({ length: 6 }, (_, i) => {
+        const neighbor = connectedChapters[i];
+        return (
+          <button
+            key={neighbor ? `nb-${neighbor.id}` : `nb-slot-${i}`}
+            type="button"
+            ref={(el) => {
+              neighborPinRefs.current[i] = el;
+            }}
+            onClick={() => neighbor && onSelectNode(neighbor.id)}
+            aria-label={neighbor ? `Jump to Athikaram ${neighbor.id}: ${neighbor.english}` : undefined}
+            className="glass-panel focus-ring fixed left-0 top-0 z-10 hidden cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity duration-150 hover:ring-1 hover:ring-[var(--accent)] active:scale-95 md:flex"
+            style={{ opacity: 0, pointerEvents: "none" }}
+          >
+            {neighbor && (
+              <>
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: palette.paal[neighbor.paalKey] }}
+                  aria-hidden="true"
+                />
+                <span className="opacity-65">#{neighbor.id}</span>
+                <span className="font-tamil whitespace-nowrap font-semibold">
+                  {neighbor.tamil}
+                </span>
+              </>
+            )}
+          </button>
+        );
+      })}
+
+      {/* Clickable floating mini-pin locked onto the live selected 3D node */}
+      <button
         ref={focusPinRef}
-        className="glass-panel-strong pointer-events-none fixed left-0 top-0 z-10 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs transition-opacity duration-200"
-        style={{ opacity: 0 }}
-        aria-hidden="true"
+        type="button"
+        onClick={() => selectedNode && onSelectNode(selectedNode.id)}
+        aria-label={selectedNode ? `Focus Athikaram ${selectedNode.id}: ${selectedNode.english}` : undefined}
+        className="glass-panel-strong focus-ring fixed left-0 top-0 z-10 flex min-h-9 cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-xs transition-opacity duration-200 hover:ring-1 hover:ring-[var(--accent)] active:scale-95"
+        style={{ opacity: 0, pointerEvents: "none" }}
       >
         {selectedNode && (
           <>
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full"
               style={{ backgroundColor: palette.paal[selectedNode.paalKey] }}
+              aria-hidden="true"
             />
-            <span className="font-tamil font-bold whitespace-nowrap">
+            <span className="font-tamil whitespace-nowrap font-bold">
               {selectedNode.tamil}
             </span>
-            <span className="hidden text-[11px] opacity-70 whitespace-nowrap sm:inline">
+            <span className="hidden whitespace-nowrap text-[11px] opacity-70 sm:inline">
               · {selectedNode.english}
             </span>
           </>
         )}
-      </div>
+      </button>
 
       {contextLost && (
         <div

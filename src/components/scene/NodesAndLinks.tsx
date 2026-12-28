@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame, ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import type {
   LifeStageId,
@@ -12,7 +12,6 @@ import type {
   VirtueId,
 } from "@/types/universe";
 import { THEMES } from "@/lib/themes";
-import type { HoverPayload } from "./UniverseCanvas";
 
 interface NodesAndLinksProps {
   data: UniverseIndex;
@@ -29,7 +28,7 @@ interface NodesAndLinksProps {
   livePositionsRef: React.MutableRefObject<Float32Array>;
   reducedMotion: boolean;
   onSelectNode: (id: number) => void;
-  onHoverNode: (payload: HoverPayload | null) => void;
+  onHoverNode: (id: number | null) => void;
 }
 
 // Compute whether a chapter is detached when supporting virtues are switched off
@@ -69,21 +68,29 @@ export default function NodesAndLinks({
   onSelectNode,
   onHoverNode,
 }: NodesAndLinksProps) {
+  const { gl, camera, size } = useThree();
   const palette = THEMES[theme];
   const count = data.nodes.length;
   const coreRef = useRef<THREE.InstancedMesh>(null);
   const haloRef = useRef<THREE.InstancedMesh>(null);
   const hitRef = useRef<THREE.InstancedMesh>(null);
   const lineRef = useRef<THREE.LineSegments>(null);
+  const focusArcRef = useRef<THREE.LineSegments>(null);
   const beaconGroupRef = useRef<THREE.Group>(null);
   const beaconRingARef = useRef<THREE.Mesh>(null);
   const beaconRingBRef = useRef<THREE.Mesh>(null);
   const trailLineRef = useRef<THREE.LineSegments>(null);
-  const downPos = useRef<{ x: number; y: number } | null>(null);
+  const downPos = useRef<{ x: number; y: number; pointerType: string } | null>(null);
+  const lastHoveredRef = useRef<number | null>(null);
+  const lastMeshClickTs = useRef(0);
+  const pickVec = useMemo(() => new THREE.Vector3(), []);
+  const hitWorldSphere = useMemo(() => new THREE.Sphere(new THREE.Vector3(0, 0, 0), 72), []);
 
   // Reusable per-frame temporaries (zero allocations inside useFrame)
   const tempObj = useMemo(() => new THREE.Object3D(), []);
   const tempColor = useMemo(() => new THREE.Color(), []);
+  const tempColorB = useMemo(() => new THREE.Color(), []);
+  const arcColor = useMemo(() => new THREE.Color(), []);
   const dimColor = useMemo(() => new THREE.Color(), []);
   const whiteColor = useMemo(() => new THREE.Color("#ffffff"), []);
 
@@ -168,8 +175,8 @@ export default function NodesAndLinks({
 
   const coreGeometry = useMemo(() => new THREE.IcosahedronGeometry(0.5, 2), []);
   const haloGeometry = useMemo(() => new THREE.SphereGeometry(0.95, 14, 14), []);
-  // Larger invisible tap sphere for effortless thumb tapping on mobile
-  const hitGeometry = useMemo(() => new THREE.SphereGeometry(1.02, 8, 8), []);
+  // Tighter invisible hit sphere prevents overlap across clustered galaxies/modes
+  const hitGeometry = useMemo(() => new THREE.SphereGeometry(0.72, 8, 8), []);
   const hitMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -216,8 +223,8 @@ export default function NodesAndLinks({
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
-          uOpacity: { value: 0.58 },
-          uPower: { value: 2.8 },
+          uOpacity: { value: 0.42 },
+          uPower: { value: 3.1 },
         },
         vertexShader: `
           varying vec3 vNormal;
@@ -257,10 +264,10 @@ export default function NodesAndLinks({
 
   useEffect(() => {
     haloMaterial.blending = palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
-    haloMaterial.uniforms.uOpacity.value = palette.isLight ? 0.24 : 0.62;
-    haloMaterial.uniforms.uPower.value = palette.isLight ? 3.2 : 2.6;
+    haloMaterial.uniforms.uOpacity.value = palette.isLight ? 0.18 : 0.42;
+    haloMaterial.uniforms.uPower.value = palette.isLight ? 3.5 : 3.1;
     haloMaterial.needsUpdate = true;
-    coreMaterial.emissiveIntensity = palette.isLight ? 0.14 : 0.62;
+    coreMaterial.emissiveIntensity = palette.isLight ? 0.12 : 0.42;
     coreMaterial.needsUpdate = true;
   }, [palette.isLight, haloMaterial, coreMaterial]);
 
@@ -281,7 +288,44 @@ export default function NodesAndLinks({
       new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.58,
+        opacity: 0.12,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    lineMaterial.blending = THREE.NormalBlending;
+    lineMaterial.opacity = palette.linkOpacity;
+    lineMaterial.needsUpdate = true;
+  }, [palette, lineMaterial]);
+
+  // Dedicated smooth curved Bézier arcs for focused node connections in Universe mode
+  const MAX_FOCUS_ARCS = 36;
+  const ARC_SEGMENTS = 16;
+  const focusArcPositions = useMemo(
+    () => new Float32Array(MAX_FOCUS_ARCS * ARC_SEGMENTS * 2 * 3),
+    []
+  );
+  const focusArcColors = useMemo(
+    () => new Float32Array(MAX_FOCUS_ARCS * ARC_SEGMENTS * 2 * 3),
+    []
+  );
+  const focusArcGeometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(focusArcPositions, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(focusArcColors, 3));
+    geo.setDrawRange(0, 0);
+    return geo;
+  }, [focusArcPositions, focusArcColors]);
+
+  const focusArcMaterial = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.88,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
@@ -289,12 +333,47 @@ export default function NodesAndLinks({
   );
 
   useEffect(() => {
-    lineMaterial.blending = palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
-    lineMaterial.opacity = palette.linkOpacity + 0.18;
-    lineMaterial.needsUpdate = true;
-  }, [palette, lineMaterial]);
+    focusArcMaterial.blending = palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending;
+    focusArcMaterial.opacity = palette.isLight ? 0.78 : 0.88;
+    focusArcMaterial.needsUpdate = true;
+  }, [palette.isLight, focusArcMaterial]);
 
-  // Precompute active edge lists per mode
+  // Hover overrides open selection so hovering another node previews its curved arcs live
+  const focusNodeId = hoveredId ?? selectedId;
+
+  // Top 50 strongest bridges for calm idle Universe web
+  const topUniverseLinks = useMemo(
+    () => [...data.conceptLinks].sort((a, b) => b.weight - a.weight).slice(0, 50),
+    [data.conceptLinks]
+  );
+
+  // Curved Paal-to-Paal focus arcs for hovered/selected chapter in Universe mode
+  const focusArcEdges = useMemo(() => {
+    if (mode !== "universe" || focusNodeId == null) return [];
+    const arcs: Array<{
+      aIdx: number;
+      bIdx: number;
+      colorA: string;
+      colorB: string;
+      weight: number;
+    }> = [];
+    for (const link of data.conceptLinks) {
+      if (link.source !== focusNodeId && link.target !== focusNodeId) continue;
+      const aIdx = idToIndex.get(link.source);
+      const bIdx = idToIndex.get(link.target);
+      if (aIdx == null || bIdx == null) continue;
+      arcs.push({
+        aIdx,
+        bIdx,
+        colorA: palette.paal[data.nodes[aIdx].paalKey],
+        colorB: palette.paal[data.nodes[bIdx].paalKey],
+        weight: link.weight,
+      });
+    }
+    return arcs.slice(0, MAX_FOCUS_ARCS);
+  }, [mode, focusNodeId, data.conceptLinks, data.nodes, idToIndex, palette.paal]);
+
+  // Precompute active edge lists per mode (calm background links)
   const activeEdges = useMemo(() => {
     const list: Array<{
       aIdx: number;
@@ -305,21 +384,17 @@ export default function NodesAndLinks({
     }> = [];
 
     if (mode === "universe") {
-      for (const link of data.conceptLinks) {
+      const hasFocus = focusNodeId != null;
+      for (const link of topUniverseLinks) {
+        if (hasFocus && (link.source === focusNodeId || link.target === focusNodeId)) continue;
         const aIdx = idToIndex.get(link.source);
         const bIdx = idToIndex.get(link.target);
         if (aIdx == null || bIdx == null) continue;
-        const hit =
-          selectedId === link.source ||
-          selectedId === link.target ||
-          hoveredId === link.source ||
-          hoveredId === link.target;
-        const base = link.crossPaal ? (palette.isLight ? "#475569" : "#94a3b8") : palette.paal[data.nodes[aIdx].paalKey];
         list.push({
           aIdx,
           bIdx,
-          colorHex: hit ? "#fbbf24" : base,
-          intensity: hit ? 1.0 : link.crossPaal ? 0.55 : 0.34,
+          colorHex: palette.isLight ? "#64748b" : "#94a3b8",
+          intensity: hasFocus ? 0.22 : 0.72,
         });
       }
     } else if (mode === "helix") {
@@ -329,11 +404,12 @@ export default function NodesAndLinks({
         if (aIdx == null || bIdx == null) continue;
         const na = data.nodes[aIdx];
         const inStage = !stageChapterSet || stageChapterSet.has(s) || stageChapterSet.has(t);
+        const focused = focusNodeId == null || s === focusNodeId || t === focusNodeId;
         list.push({
           aIdx,
           bIdx,
           colorHex: palette.paal[na.paalKey],
-          intensity: inStage ? 0.72 : 0.12,
+          intensity: !inStage ? 0.12 : focused ? 0.95 : 0.22,
         });
       }
     } else if (mode === "gravity") {
@@ -345,11 +421,12 @@ export default function NodesAndLinks({
         const well = data.gravityWells.find((w) => w.id === edge.virtueId);
         const targetDetached = isChapterDetached(data.nodes[bIdx].dependencies, disabledVirtues);
         if (targetDetached) continue;
+        const focused = focusNodeId == null || edge.source === focusNodeId || edge.target === focusNodeId;
         list.push({
           aIdx,
           bIdx,
           colorHex: well?.color ?? "#f59e0b",
-          intensity: 0.38 + edge.weight * 0.45,
+          intensity: focused ? 0.45 + edge.weight * 0.45 : 0.16,
         });
       }
     } else if (mode === "ullurai") {
@@ -358,11 +435,12 @@ export default function NodesAndLinks({
         for (const chId of m.chapterIds) {
           const aIdx = idToIndex.get(chId);
           if (aIdx == null) continue;
+          const focused = focusNodeId == null || chId === focusNodeId;
           list.push({
             aIdx,
             bPos: m.pos,
             colorHex: m.color,
-            intensity: activeMotif === m.id ? 0.95 : isActive ? 0.42 : 0.08,
+            intensity: activeMotif === m.id ? (focused ? 0.95 : 0.35) : isActive && focused ? 0.52 : 0.1,
           });
         }
       }
@@ -372,9 +450,9 @@ export default function NodesAndLinks({
   }, [
     mode,
     data,
+    topUniverseLinks,
     idToIndex,
-    selectedId,
-    hoveredId,
+    focusNodeId,
     palette,
     stageChapterSet,
     disabledVirtues,
@@ -392,6 +470,8 @@ export default function NodesAndLinks({
       haloMaterial.dispose();
       lineGeometry.dispose();
       lineMaterial.dispose();
+      focusArcGeometry.dispose();
+      focusArcMaterial.dispose();
       trailGeometry.dispose();
       trailMaterial.dispose();
     };
@@ -404,6 +484,8 @@ export default function NodesAndLinks({
     haloMaterial,
     lineGeometry,
     lineMaterial,
+    focusArcGeometry,
+    focusArcMaterial,
     trailGeometry,
     trailMaterial,
   ]);
@@ -449,7 +531,7 @@ export default function NodesAndLinks({
       if (dimmed) {
         tempColor.lerp(dimColor, 0.8);
       } else if (highlighted) {
-        tempColor.lerp(whiteColor, palette.isLight ? 0.08 : 0.36);
+        tempColor.lerp(whiteColor, palette.isLight ? 0.06 : 0.14);
       }
 
       core.setColorAt(i, tempColor);
@@ -569,12 +651,15 @@ export default function NodesAndLinks({
       core.setMatrixAt(i, tempObj.matrix);
 
       if (hitRef.current) {
-        tempObj.scale.setScalar(Math.max(1.0, s));
+        const hitDimmed = !isSearchHit || !isMoodHit || !isStageHit || !isMotifHit || !isNeighborHit;
+        tempObj.scale.setScalar(
+          isSelected || isHovered ? Math.max(1.05, s * 0.95) : hitDimmed ? 0.62 : Math.max(0.88, s * 0.9)
+        );
         tempObj.updateMatrix();
         hitRef.current.setMatrixAt(i, tempObj.matrix);
       }
 
-      tempObj.scale.setScalar(s * (isSelected || isHovered ? 2.25 : isVirtueAnchor ? 1.95 : 1.55));
+      tempObj.scale.setScalar(s * (isSelected || isHovered ? 1.85 : isVirtueAnchor ? 1.7 : 1.4));
       tempObj.updateMatrix();
       halo.setMatrixAt(i, tempObj.matrix);
     }
@@ -662,34 +747,252 @@ export default function NodesAndLinks({
       (lineGeometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
       (lineGeometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     }
+
+    // Update smooth curved Paal-to-Paal Bézier arcs for focused chapter in Universe mode
+    if (focusArcRef.current) {
+      let aPtr = 0;
+      for (let e = 0; e < focusArcEdges.length; e++) {
+        const arc = focusArcEdges[e];
+        const a3 = arc.aIdx * 3;
+        const b3 = arc.bIdx * 3;
+        const ax = currentPos[a3];
+        const ay = currentPos[a3 + 1];
+        const az = currentPos[a3 + 2];
+        const bx = currentPos[b3];
+        const by = currentPos[b3 + 1];
+        const bz = currentPos[b3 + 2];
+
+        const mx = (ax + bx) * 0.5;
+        const my = (ay + by) * 0.5;
+        const mz = (az + bz) * 0.5;
+        const chord = Math.hypot(bx - ax, by - ay, bz - az);
+        const lift = Math.min(8.5, Math.max(1.8, chord * 0.22));
+        const cx = mx;
+        const cy = my + lift;
+        const cz = mz;
+
+        tempColor.set(arc.colorA);
+        tempColorB.set(arc.colorB);
+
+        for (let s = 0; s < ARC_SEGMENTS; s++) {
+          const t0 = s / ARC_SEGMENTS;
+          const t1 = (s + 1) / ARC_SEGMENTS;
+          const u0 = 1 - t0;
+          const u1 = 1 - t1;
+
+          focusArcPositions[aPtr * 3] = u0 * u0 * ax + 2 * u0 * t0 * cx + t0 * t0 * bx;
+          focusArcPositions[aPtr * 3 + 1] = u0 * u0 * ay + 2 * u0 * t0 * cy + t0 * t0 * by;
+          focusArcPositions[aPtr * 3 + 2] = u0 * u0 * az + 2 * u0 * t0 * cz + t0 * t0 * bz;
+          arcColor.copy(tempColor).lerp(tempColorB, t0);
+          focusArcColors[aPtr * 3] = arcColor.r;
+          focusArcColors[aPtr * 3 + 1] = arcColor.g;
+          focusArcColors[aPtr * 3 + 2] = arcColor.b;
+
+          focusArcPositions[(aPtr + 1) * 3] = u1 * u1 * ax + 2 * u1 * t1 * cx + t1 * t1 * bx;
+          focusArcPositions[(aPtr + 1) * 3 + 1] = u1 * u1 * ay + 2 * u1 * t1 * cy + t1 * t1 * by;
+          focusArcPositions[(aPtr + 1) * 3 + 2] = u1 * u1 * az + 2 * u1 * t1 * cz + t1 * t1 * bz;
+          arcColor.copy(tempColor).lerp(tempColorB, t1);
+          focusArcColors[(aPtr + 1) * 3] = arcColor.r;
+          focusArcColors[(aPtr + 1) * 3 + 1] = arcColor.g;
+          focusArcColors[(aPtr + 1) * 3 + 2] = arcColor.b;
+
+          aPtr += 2;
+        }
+      }
+      focusArcGeometry.setDrawRange(0, aPtr);
+      (focusArcGeometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      (focusArcGeometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    }
   });
 
+  // Initialize hitRef matrices and covering boundingSphere so Three.js never drops early raycasts
+  useEffect(() => {
+    const hit = hitRef.current;
+    if (!hit) return;
+    for (let i = 0; i < count; i++) {
+      tempObj.position.set(currentPos[i * 3], currentPos[i * 3 + 1], currentPos[i * 3 + 2]);
+      tempObj.scale.setScalar(1);
+      tempObj.rotation.set(0, 0, 0);
+      tempObj.updateMatrix();
+      hit.setMatrixAt(i, tempObj.matrix);
+    }
+    hit.instanceMatrix.needsUpdate = true;
+    hit.boundingSphere = hitWorldSphere;
+  }, [count, currentPos, tempObj, hitWorldSphere]);
+
+  // Refresh boundingSphere after mode or virtue layout shifts settle
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (hitRef.current) {
+        hitRef.current.computeBoundingSphere();
+        if (hitRef.current.boundingSphere && hitRef.current.boundingSphere.radius < 48) {
+          hitRef.current.boundingSphere.copy(hitWorldSphere);
+        }
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [mode, disabledVirtues, hitWorldSphere]);
+
+  // Screen-space proximity picker (prioritizes visible/active nodes over dimmed background nodes)
+  const filterStateRef = useRef({
+    searchHighlightIds,
+    moodHighlightIds,
+    stageChapterSet,
+    activeMotif,
+    selectedNeighborSet,
+    mode,
+  });
+  filterStateRef.current = {
+    searchHighlightIds,
+    moodHighlightIds,
+    stageChapterSet,
+    activeMotif,
+    selectedNeighborSet,
+    mode,
+  };
+
+  useEffect(() => {
+    const dom = gl.domElement;
+
+    const pickNearestNode = (clientX: number, clientY: number, isTouch: boolean): number | null => {
+      const rect = dom.getBoundingClientRect();
+      const lx = clientX - rect.left;
+      const ly = clientY - rect.top;
+      const baseRadius = isTouch ? 34 : 24;
+      const fs = filterStateRef.current;
+      const activeMotifSet = fs.activeMotif ? motifChapterSets.get(fs.activeMotif) ?? null : null;
+
+      let bestId: number | null = null;
+      let bestScore = Infinity;
+
+      for (let i = 0; i < count; i++) {
+        const node = data.nodes[i];
+        pickVec.set(currentPos[i * 3], currentPos[i * 3 + 1], currentPos[i * 3 + 2]);
+        pickVec.project(camera);
+        if (pickVec.z < -1 || pickVec.z > 1) continue;
+
+        const sx = (pickVec.x * 0.5 + 0.5) * size.width;
+        const sy = (-pickVec.y * 0.5 + 0.5) * size.height;
+        const dist = Math.hypot(sx - lx, sy - ly);
+
+        const isVisibleHit =
+          (!fs.searchHighlightIds || fs.searchHighlightIds.has(node.id)) &&
+          (!fs.moodHighlightIds || fs.moodHighlightIds.has(node.id)) &&
+          (fs.mode !== "helix" || !fs.stageChapterSet || fs.stageChapterSet.has(node.id)) &&
+          (fs.mode !== "ullurai" || !activeMotifSet || activeMotifSet.has(node.id)) &&
+          (!fs.selectedNeighborSet || fs.selectedNeighborSet.has(node.id));
+
+        const radius = isVisibleHit ? baseRadius : baseRadius * 0.65;
+        if (dist > radius) continue;
+
+        // Visible/focused nodes beat dimmed background nodes; tie-break by distance then depth
+        const score = (isVisibleHit ? 0 : 120) + dist + (pickVec.z + 1) * 4;
+        if (score < bestScore) {
+          bestScore = score;
+          bestId = node.id;
+        }
+      }
+
+      return bestId;
+    };
+
+    const emitHover = (nextId: number | null) => {
+      if (lastHoveredRef.current === nextId) return;
+      lastHoveredRef.current = nextId;
+      dom.style.cursor = nextId != null ? "pointer" : "auto";
+      onHoverNode(nextId);
+    };
+
+    const onDomPointerDown = (e: PointerEvent) => {
+      if (e.target !== dom) return;
+      downPos.current = { x: e.clientX, y: e.clientY, pointerType: e.pointerType };
+    };
+
+    const onDomPointerMove = (e: PointerEvent) => {
+      if (e.target !== dom || e.pointerType !== "mouse") return;
+      // Avoid hover flicker while dragging to orbit
+      if (e.buttons !== 0) return;
+      const hitId = pickNearestNode(e.clientX, e.clientY, false);
+      emitHover(hitId);
+    };
+
+    const onDomPointerUp = (e: PointerEvent) => {
+      const start = downPos.current;
+      downPos.current = null;
+      if (!start || e.target !== dom) return;
+      const dragDist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (dragDist > 10) return;
+      // Let direct mesh/totem/lantern R3F onClick win if it already fired
+      if (performance.now() - lastMeshClickTs.current < 80) return;
+      const hitId = pickNearestNode(e.clientX, e.clientY, start.pointerType === "touch");
+      if (hitId != null) {
+        onSelectNode(hitId);
+      }
+    };
+
+    const onDomPointerCancel = () => {
+      downPos.current = null;
+    };
+
+    const onDomPointerLeave = () => {
+      downPos.current = null;
+      emitHover(null);
+    };
+
+    dom.addEventListener("pointerdown", onDomPointerDown);
+    dom.addEventListener("pointermove", onDomPointerMove);
+    dom.addEventListener("pointerup", onDomPointerUp);
+    dom.addEventListener("pointercancel", onDomPointerCancel);
+    dom.addEventListener("pointerleave", onDomPointerLeave);
+
+    return () => {
+      dom.removeEventListener("pointerdown", onDomPointerDown);
+      dom.removeEventListener("pointermove", onDomPointerMove);
+      dom.removeEventListener("pointerup", onDomPointerUp);
+      dom.removeEventListener("pointercancel", onDomPointerCancel);
+      dom.removeEventListener("pointerleave", onDomPointerLeave);
+      dom.style.cursor = "auto";
+    };
+  }, [gl, camera, size.width, size.height, count, data.nodes, currentPos, pickVec, motifChapterSets, onHoverNode, onSelectNode]);
+
+  // Keep local hover ref in sync when parent clears hover (e.g. Escape / dismiss / mode switch)
+  useEffect(() => {
+    if (hoveredId == null) {
+      lastHoveredRef.current = null;
+    }
+  }, [hoveredId]);
+
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
-    downPos.current = { x: e.clientX, y: e.clientY };
+    downPos.current = { x: e.clientX, y: e.clientY, pointerType: e.pointerType };
   };
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
+    lastMeshClickTs.current = performance.now();
     if (downPos.current) {
       const dist = Math.hypot(e.clientX - downPos.current.x, e.clientY - downPos.current.y);
-      if (dist > 8) return; // Ignore orbit drag releases
+      if (dist > 10) return; // Ignore orbit drag releases
     }
     if (e.instanceId == null) return;
     const node = data.nodes[e.instanceId];
     if (node) onSelectNode(node.id);
   };
 
-  const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
+  const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
+    if (e.pointerType !== "mouse" || e.buttons !== 0) return;
     e.stopPropagation();
     if (e.instanceId == null) return;
     const node = data.nodes[e.instanceId];
-    if (!node) return;
-    document.body.style.cursor = "pointer";
-    onHoverNode({ id: node.id, x: e.clientX, y: e.clientY });
+    if (!node || lastHoveredRef.current === node.id) return;
+    lastHoveredRef.current = node.id;
+    gl.domElement.style.cursor = "pointer";
+    onHoverNode(node.id);
   };
 
   const handlePointerOut = () => {
-    document.body.style.cursor = "auto";
+    if (lastHoveredRef.current == null) return;
+    lastHoveredRef.current = null;
+    gl.domElement.style.cursor = "auto";
     onHoverNode(null);
   };
 
@@ -704,6 +1007,12 @@ export default function NodesAndLinks({
         ref={lineRef}
         geometry={lineGeometry}
         material={lineMaterial}
+        frustumCulled={false}
+      />
+      <lineSegments
+        ref={focusArcRef}
+        geometry={focusArcGeometry}
+        material={focusArcMaterial}
         frustumCulled={false}
       />
       <lineSegments
@@ -722,34 +1031,34 @@ export default function NodesAndLinks({
         args={[coreGeometry, coreMaterial, count]}
         frustumCulled={false}
       />
-      {/* Invisible expanded tap targets for effortless mobile touch selection */}
+      {/* Tight invisible raycast targets with fixed boundingSphere */}
       <instancedMesh
         ref={hitRef}
         args={[hitGeometry, hitMaterial, count]}
         frustumCulled={false}
         onPointerDown={handlePointerDown}
         onClick={handleClick}
-        onPointerMove={handlePointerMove}
+        onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
       />
-      {/* Pulsing double orbital beacon around the selected interactive node */}
+      {/* Sleek ultra-slim double orbital beacon around the selected interactive node */}
       <group ref={beaconGroupRef} visible={false}>
         <mesh ref={beaconRingARef} rotation={[Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[1.55, 1.72, 48]} />
+          <ringGeometry args={[1.48, 1.53, 64]} />
           <meshBasicMaterial
             color={selectedAccent}
             transparent
-            opacity={0.95}
+            opacity={0.82}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
         </mesh>
         <mesh ref={beaconRingBRef} rotation={[Math.PI / 3, Math.PI / 5, 0]}>
-          <ringGeometry args={[1.88, 2.0, 48]} />
+          <ringGeometry args={[1.78, 1.82, 64]} />
           <meshBasicMaterial
-            color={palette.isLight ? "#0f172a" : "#ffffff"}
+            color={palette.isLight ? "#0f172a" : "#e2e8f0"}
             transparent
-            opacity={0.55}
+            opacity={0.34}
             side={THREE.DoubleSide}
             depthWrite={false}
           />

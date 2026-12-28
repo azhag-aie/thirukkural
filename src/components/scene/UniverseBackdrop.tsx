@@ -148,7 +148,7 @@ export default function UniverseBackdrop({
         col[i * 3] = c.r * bright;
         col[i * 3 + 1] = c.g * bright;
         col[i * 3 + 2] = c.b * bright;
-        sizes[i] = 1.2 + rng() * 2.6;
+        sizes[i] = 0.9 + rng() * 1.8;
       }
 
       const geo = new THREE.BufferGeometry();
@@ -157,7 +157,7 @@ export default function UniverseBackdrop({
       geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
 
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uOpacity: { value: palette.isLight ? 0.25 : 0.44 } },
+        uniforms: { uOpacity: { value: palette.isLight ? 0.16 : 0.24 } },
         vertexShader: SOFT_POINT_VERT,
         fragmentShader: SOFT_POINT_FRAG,
         transparent: true,
@@ -199,7 +199,7 @@ export default function UniverseBackdrop({
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
-    const targetOpacity = mode === "universe" ? (palette.isLight ? 0.24 : 0.46) : 0.0;
+    const targetOpacity = mode === "universe" ? (palette.isLight ? 0.16 : 0.24) : 0.0;
     for (const cloud of dustClouds) {
       cloud.mat.uniforms.uOpacity.value = THREE.MathUtils.lerp(
         cloud.mat.uniforms.uOpacity.value,
