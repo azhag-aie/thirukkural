@@ -11,9 +11,9 @@ Static-export Next.js 15 app visualizing 133 Athikarams / 1,330 Kurals across 4 
 | Task | Command | Notes |
 | :--- | :--- | :--- |
 | Install | `npm.cmd install --no-audit --no-fund` | Node/npm lockfile: `package-lock.json` |
-| Prep Data | `npm.cmd run prepare-data` | Runs `scripts/prepare-universe.mjs` |
-| Dev | `npm.cmd run dev` | Auto-runs `predev` -> `prepare-universe.mjs` |
-| Build | `npm.cmd run build` | Auto-runs `prebuild` -> static export `out/` |
+| Prep Data | `npm.cmd run prepare-data` | Runs `scripts/prepare-universe.mjs` and `scripts/prepare-seo.mjs` |
+| Dev | `npm.cmd run dev` | Auto-runs `predev` -> `prepare-universe.mjs` + `prepare-seo.mjs` |
+| Build | `npm.cmd run build` | Auto-runs `prebuild` -> static export `out/` -> `postbuild` (`validate-seo.mjs`) |
 | Typecheck | `npm.cmd run typecheck` | `tsc --noEmit` |
 | Preview | `npx.cmd serve out` | Serves static export locally |
 | Lint / Test | *(none configured)* | No ESLint/Vitest/Jest in repo |
@@ -24,27 +24,33 @@ Static-export Next.js 15 app visualizing 133 Athikarams / 1,330 Kurals across 4 
 - `scripts/prepare-seo.mjs` -> generates `llms.txt`, `llms-full.txt`, `public/md/*.md`, `robots.txt`, `sitemap.xml`
 - `scripts/validate-seo.mjs` -> `postbuild` validator (JSON-LD, meta, `hreflang`, `.md` mirrors, 267 sitemap URLs)
 - `src/app/layout.tsx` -> `Noto_Serif_Tamil` + `Inter`, bilingual OG/Twitter metadata, `data-theme="cosmic-dark"`
+- `src/app/icon.svg` -> app favicon/icon
 - `src/app/globals.css` -> Tailwind v4 + CSS tokens for 4 themes + layout vars + glass classes + reduced-motion
 - `src/app/page.tsx` -> Server Component (`JsonLd` + zero-JS `<noscript>` index + `UniverseClientLoader`)
 - `src/app/{en,ta}/chapter/[id]/page.tsx` -> 266 pre-rendered SSG bilingual chapter pages (`ChapterPageView`)
 - `src/types/universe.ts` -> shared TS types
-- `src/lib/{themes,moods,speech,paths,site,chapters}.ts` -> themes, moods, TTS, subpath URLs, Wikidata SEO constants, SSG loader
-- `src/components/UniverseExperience.tsx` -> central client state, keyboard shortcuts, connected-chapter lookup
-- `src/components/scene/UniverseCanvas.tsx` -> single persistent `<Canvas>`, `OrbitControls`, `CameraRig`, projected `focusPin` + lantern badges
-- `src/components/scene/NodesAndLinks.tsx` -> `InstancedMesh` (133) + Fresnel halos + hit shells + dynamic `LineSegments` + beacon + trail
+- `src/lib/{themes,moods,speech,paths,site,chapters}.ts` -> themes, moods, TTS, subpath URLs (with runtime `/_next/` fallback), Wikidata SEO constants, SSG loader
+- `src/components/UniverseClientLoader.tsx` -> `ssr: false` dynamic loader + animated orbital loading screen
+- `src/components/UniverseExperience.tsx` -> central client state, `250ms` hover-grace preview, keyboard shortcuts, connected-chapter lookup
+- `src/components/seo/{ChapterPageView,JsonLd}.tsx` -> bilingual static chapter view and Schema.org JSON-LD injector
+- `src/components/scene/UniverseCanvas.tsx` -> single persistent `<Canvas>`, `OrbitControls`, `CameraRig`, clamped clickable `focusPin` + hover preview anchor + up to 6 neighbor mini-pins + lantern badges
+- `src/components/scene/NodesAndLinks.tsx` -> `InstancedMesh` (133) + Fresnel halos + tight hit shells (`0.72`) w/ covering `boundingSphere` & proximity picker + calm `NormalBlending` links + curved Bézier `focusArcs` + slim dual beacon + trail
 - `src/components/scene/{UniverseBackdrop,GravityGrid,UlluraiMirror,LanternOrbit}.tsx` -> 4-world scenery + 10-Kural orbit
-- `src/components/hud/{TopBar,MoodBar,ModeDock,NodeTooltip,KuralDrawer}.tsx` -> frosted-glass HUD & commentary drawer
-- `public/.nojekyll` + `.github/workflows/deploy.yml` -> GitHub Pages static deploy pipeline
+- `src/components/hud/{TopBar,MoodBar,ModeDock,NodeTooltip,KuralDrawer}.tsx` -> frosted-glass HUD, steady clickable preview card, & commentary drawer
+- `public/.nojekyll` + `.github/workflows/deploy.yml` -> sole GitHub Pages static deploy pipeline (sets `NEXT_PUBLIC_BASE_PATH` and `NEXT_PUBLIC_SITE_URL`)
 
 ## Strict Invariants
 - NEVER unmount `<Canvas>` on mode switch; morph nodes via `useFrame` `lerp`.
 - Zero allocations inside `useFrame`; reuse module/memoized `THREE.Vector3` / `Object3D` / `Color` / `Float32Array`.
 - Always write/read live node positions via `livePositionsRef`.
+- Keep `hitRef.boundingSphere` initialized and refreshed on mode/virtue changes (Three.js `InstancedMesh.raycast()` caches the first bounding sphere).
 - Never use Tailwind `dark:` variant; use `[data-theme]` CSS vars (`--surface-inner`, `--on-accent`, `--warning-text`, `--swatch-border`).
 - Layer order: `TopBar` `z-50` > `NodeTooltip` `z-[45]` > `KuralDrawer` `z-40` > `ModeDock`/`MoodBar` `z-20` > badges `z-20`/`z-10`.
 - Pair all colored pill text with `onPaal` / `--on-accent` (WCAG AA `>= 4.5:1`).
 - Use `npm.cmd`/`npx.cmd` on Windows; keep `<article>` non-interactive (use inner `<button>`).
-- Never edit generated outputs (`src/data/universe-index.json`, `public/data/`, `out/`) by hand; edit `scripts/prepare-universe.mjs`.
+- Never edit generated outputs (`src/data/universe-index.json`, `public/data/`, `public/md/`, `public/llms.txt`, `public/llms-full.txt`, `public/robots.txt`, `public/sitemap.xml`, `out/`) by hand; edit `scripts/prepare-universe.mjs` or `scripts/prepare-seo.mjs`.
+- Never run `npm.cmd run build` while `npm.cmd run dev` is running (shared `.next/` directory).
+- Keep `.github/workflows/deploy.yml` as the only GitHub Pages workflow (do not add GitHub's template `nextjs.yml`).
 - Preserve `prefers-reduced-motion` checks across CSS and `useFrame` loops.
 
 ## Context Routing
