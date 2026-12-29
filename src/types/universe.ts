@@ -2,6 +2,8 @@ export type ViewMode = "universe" | "helix" | "gravity" | "ullurai";
 
 export type LensMode = "paal" | "spread" | "voice";
 
+export type RibbonLayer = "cross" | "same" | "orphans" | "helix" | "concordance";
+
 export type CommentatorId = "mv" | "kl" | "sp";
 
 export type ThemeId = "cosmic-dark" | "abyss-blue" | "daylight" | "palm-leaf";
@@ -193,4 +195,6 @@ export interface JourneyState {
   lens: LensMode;
   terms: string[];
   virtueWeights: Record<VirtueId, number>;
+  ribbonOpen?: boolean;
+  ribbonLayer?: RibbonLayer;
 }

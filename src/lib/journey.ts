@@ -3,6 +3,7 @@ import type {
   JourneyState,
   JourneyStop,
   LensMode,
+  RibbonLayer,
   ThemeId,
   ViewMode,
   VirtueId,
@@ -13,6 +14,7 @@ import { DEFAULT_VIRTUE_WEIGHTS, VIRTUE_IDS } from "@/lib/gravity";
 const VALID_MODES = new Set<ViewMode>(["universe", "helix", "gravity", "ullurai"]);
 const VALID_THEMES = new Set<ThemeId>(["cosmic-dark", "abyss-blue", "daylight", "palm-leaf"]);
 const VALID_LENSES = new Set<LensMode>(["paal", "spread", "voice"]);
+const VALID_RIBBON_LAYERS = new Set<RibbonLayer>(["cross", "same", "orphans", "helix", "concordance"]);
 const MAX_STOPS = 12;
 
 export interface StarterJourney {
@@ -98,6 +100,10 @@ export function encodeJourney(state: Partial<JourneyState>): string {
       );
     }
   }
+  if (state.ribbonOpen) params.set("rib", "1");
+  if (state.ribbonLayer && state.ribbonLayer !== "cross") {
+    params.set("rl", state.ribbonLayer);
+  }
   return params.toString();
 }
 
@@ -169,6 +175,16 @@ export function decodeJourney(search: string): Partial<JourneyState> | null {
         hasAny = true;
       }
     }
+  }
+
+  if (params.get("rib") === "1") {
+    out.ribbonOpen = true;
+    hasAny = true;
+  }
+  const rlRaw = params.get("rl") as RibbonLayer | null;
+  if (rlRaw && VALID_RIBBON_LAYERS.has(rlRaw)) {
+    out.ribbonLayer = rlRaw;
+    hasAny = true;
   }
 
   return hasAny ? out : null;

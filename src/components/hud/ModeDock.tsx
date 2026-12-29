@@ -8,6 +8,7 @@ import {
   Droplets,
   Dna,
   Flower2,
+  GitCommitHorizontal,
   HeartPulse,
   Orbit,
   SlidersHorizontal,
@@ -51,6 +52,9 @@ interface ModeDockProps {
   concordanceSummary?: ConcordanceSummary | null;
   onJumpConcordanceMatch?: (dir: 1 | -1) => void;
   onClearConcordance?: () => void;
+  ribbonOpen?: boolean;
+  onToggleRibbon?: () => void;
+  ribbonSlot?: React.ReactNode;
   onSelectMotif: (id: MotifId | null) => void;
   onOpenFirstMotifChapter: (chapterId: number) => void;
 }
@@ -98,6 +102,9 @@ export default function ModeDock({
   concordanceSummary,
   onJumpConcordanceMatch,
   onClearConcordance,
+  ribbonOpen,
+  onToggleRibbon,
+  ribbonSlot,
   onSelectMotif,
   onOpenFirstMotifChapter,
 }: ModeDockProps) {
@@ -168,6 +175,9 @@ export default function ModeDock({
           )}
         </div>
       )}
+
+      {/* Optional canonical 1-133 Iyal arc ribbon above contextual controls */}
+      {ribbonSlot}
 
       {/* Contextual mode-specific control strip */}
       {mode === "universe" && (
@@ -425,9 +435,9 @@ export default function ModeDock({
         </div>
       )}
 
-      {/* Primary 4-tab floating bottom dock */}
+      {/* Primary 4-tab floating bottom dock + canonical spine toggle */}
       <nav
-        className="glass-panel-strong pointer-events-auto flex items-center gap-1 rounded-2xl p-1.5"
+        className="glass-panel-strong pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl p-1 sm:p-1.5"
         aria-label="3D visualization modes"
       >
         {TABS.map((tab) => {
@@ -439,7 +449,7 @@ export default function ModeDock({
               type="button"
               aria-pressed={active}
               onClick={() => onChangeMode(tab.id)}
-              className={`focus-ring flex min-h-11 min-w-[72px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-3 py-1.5 transition-all sm:min-w-[118px] sm:flex-row sm:gap-2 sm:px-4 ${
+              className={`focus-ring flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 transition-all sm:min-w-[118px] sm:flex-none sm:flex-row sm:gap-2 sm:px-4 ${
                 active
                   ? "bg-[var(--surface-hover)] font-semibold text-[var(--accent)] shadow-inner"
                   : "opacity-75 hover:bg-[var(--surface-hover)] hover:opacity-100"
@@ -447,12 +457,35 @@ export default function ModeDock({
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               <div className="flex flex-col items-center leading-none sm:items-start">
-                <span className="font-tamil text-[11px] sm:text-xs">{tab.tamil}</span>
+                <span className="font-tamil whitespace-nowrap text-[10px] sm:text-xs">{tab.tamil}</span>
                 <span className="hidden text-[10px] opacity-65 sm:block">{tab.english}</span>
               </div>
             </button>
           );
         })}
+        {onToggleRibbon && (
+          <>
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              className="mx-0.5 h-7 w-px shrink-0 border-l border-[var(--glass-border)]"
+            />
+            <button
+              type="button"
+              aria-pressed={Boolean(ribbonOpen)}
+              aria-label="Toggle canonical 1 to 133 Iyal arc ribbon"
+              title="Canonical 1–133 Iyal Arc Ribbon"
+              onClick={onToggleRibbon}
+              className="focus-ring flex min-h-11 min-w-[46px] shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 opacity-80 transition-colors hover:bg-[var(--surface-hover)] hover:opacity-100 aria-[pressed=true]:bg-[var(--accent)] aria-[pressed=true]:font-semibold aria-[pressed=true]:text-[var(--on-accent)] aria-[pressed=true]:opacity-100 sm:min-w-[82px] sm:flex-row sm:gap-1.5 sm:px-3"
+            >
+              <GitCommitHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <div className="flex flex-col items-center leading-none sm:items-start">
+                <span className="font-tamil whitespace-nowrap text-[10px] sm:text-xs">வரிசை</span>
+                <span className="hidden text-[10px] opacity-75 sm:block">Spine</span>
+              </div>
+            </button>
+          </>
+        )}
       </nav>
     </div>
   );

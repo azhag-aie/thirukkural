@@ -11,6 +11,7 @@ import type {
   LensMode,
   LifeStageId,
   MotifId,
+  RibbonLayer,
   ThemeId,
   UniverseIndex,
   ViewMode,
@@ -31,9 +32,14 @@ import {
 } from "@/lib/journey";
 import { speakTamil, startSeerBeatClock, stopTamilSpeech, type SeerBeat } from "@/lib/speech";
 import UniverseCanvas from "@/components/scene/UniverseCanvas";
+import {
+  buildIyalSegments,
+  computeOrphanInfo,
+} from "@/lib/canonical-ribbon";
 import TopBar from "@/components/hud/TopBar";
 import MoodBar from "@/components/hud/MoodBar";
 import ModeDock from "@/components/hud/ModeDock";
+import IyalArcRibbon from "@/components/hud/IyalArcRibbon";
 import NodeTooltip from "@/components/hud/NodeTooltip";
 import JourneyOverlay from "@/components/hud/JourneyOverlay";
 import KuralDrawer, { type ConnectedChapter } from "@/components/hud/KuralDrawer";
@@ -98,6 +104,10 @@ export default function UniverseExperience() {
   const [journeyPaused, setJourneyPaused] = useState(false);
   const [journeyNotice, setJourneyNotice] = useState<string | null>(null);
   const [searchHighlightIds, setSearchHighlightIds] = useState<Set<number> | null>(null);
+  const [ribbonOpen, setRibbonOpen] = useState(false);
+  const [ribbonLayer, setRibbonLayer] = useState<RibbonLayer>("cross");
+  const [activeIyalKey, setActiveIyalKey] = useState<string | null>(null);
+  const [ribbonHoveredId, setRibbonHoveredId] = useState<number | null>(null);
   const [concordance, setConcordance] = useState<ConcordanceIndex | null>(concordanceCache);
   const [activeTerms, setActiveTerms] = useState<string[]>([]);
   const [resetSignal, setResetSignal] = useState(0);
@@ -174,6 +184,8 @@ export default function UniverseExperience() {
       if (decoded.lens) setLens(decoded.lens);
       if (decoded.virtueWeights) setVirtueWeights(decoded.virtueWeights);
       if (decoded.terms) setActiveTerms(decoded.terms);
+      if (decoded.ribbonOpen) setRibbonOpen(true);
+      if (decoded.ribbonLayer) setRibbonLayer(decoded.ribbonLayer);
       if (decoded.stops && decoded.stops.length > 0) {
         setTrailIds(decoded.stops.map((s) => s.c).slice(-8));
         setSelectedId(decoded.stops[0].c);
@@ -212,12 +224,14 @@ export default function UniverseExperience() {
         lens,
         terms: activeTerms,
         virtueWeights,
+        ribbonOpen,
+        ribbonLayer,
       });
       const nextUrl = q ? `${window.location.pathname}?${q}` : window.location.pathname;
       window.history.replaceState(null, "", nextUrl);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights]);
+  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, ribbonOpen, ribbonLayer]);
 
   // Respect prefers-reduced-motion
   useEffect(() => {
@@ -241,7 +255,7 @@ export default function UniverseExperience() {
           // Graceful fallback: Seer words stay non-interactive text if shard fails
         });
     };
-    if (selectedId != null) {
+    if (selectedId != null || (ribbonOpen && ribbonLayer === "concordance")) {
       load();
       return () => {
         cancelled = true;
@@ -263,7 +277,7 @@ export default function UniverseExperience() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [concordance, selectedId]);
+  }, [concordance, selectedId, ribbonOpen, ribbonLayer]);
 
   // Keyboard shortcuts: 1-4 switch modes, Escape closes layers in priority order, / focuses search
   useEffect(() => {
@@ -283,6 +297,11 @@ export default function UniverseExperience() {
           setActiveSeer(null);
         } else if (activeTerms.length > 0) {
           setActiveTerms([]);
+        } else if (activeIyalKey != null) {
+          setActiveIyalKey(null);
+        } else if (ribbonOpen) {
+          setRibbonOpen(false);
+          setRibbonHoveredId(null);
         } else if (lanternMode) {
           setLanternMode(false);
         } else if (selectedId != null) {
@@ -308,12 +327,43 @@ export default function UniverseExperience() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [previewNodeId, handleDismissPreview, playingJourney, reciting, activeTerms.length, lanternMode, selectedId, activeMotif, activeLifeStage]);
+  }, [previewNodeId, handleDismissPreview, playingJourney, reciting, activeTerms.length, activeIyalKey, ribbonOpen, lanternMode, selectedId, activeMotif, activeLifeStage]);
 
   const nodeById = useMemo(
     () => new Map(UNIVERSE_DATA.nodes.map((n) => [n.id, n])),
     []
   );
+
+  const { orphanIds: ribbonOrphanIds } = useMemo(
+    () => computeOrphanInfo(UNIVERSE_DATA.nodes, UNIVERSE_DATA.conceptLinks),
+    []
+  );
+
+  const ribbonIyalSegments = useMemo(
+    () => buildIyalSegments(UNIVERSE_DATA.nodes, ribbonOrphanIds),
+    [ribbonOrphanIds]
+  );
+
+  const ribbonHighlightIds = useMemo<Set<number> | null>(() => {
+    if (!ribbonOpen) return null;
+    if (activeIyalKey != null) {
+      const seg = ribbonIyalSegments.find((s) => s.key === activeIyalKey);
+      return seg ? new Set(seg.chapterIds) : null;
+    }
+    if (ribbonLayer === "orphans") return ribbonOrphanIds;
+    return null;
+  }, [ribbonOpen, activeIyalKey, ribbonIyalSegments, ribbonLayer, ribbonOrphanIds]);
+
+  const combinedHighlightIds = useMemo<Set<number> | null>(() => {
+    if (searchHighlightIds && ribbonHighlightIds) {
+      const inter = new Set<number>();
+      for (const id of searchHighlightIds) {
+        if (ribbonHighlightIds.has(id)) inter.add(id);
+      }
+      return inter;
+    }
+    return searchHighlightIds ?? ribbonHighlightIds;
+  }, [searchHighlightIds, ribbonHighlightIds]);
 
   const selectedNode = selectedId != null ? nodeById.get(selectedId) ?? null : null;
   const previewNode =
@@ -718,7 +768,16 @@ export default function UniverseExperience() {
     const stops: JourneyStop[] = trailIds.map((c) =>
       c === selectedId && highlightKural ? { c, k: highlightKural } : { c }
     );
-    const url = buildShareUrl({ stops, mode, theme, lens, terms: activeTerms, virtueWeights });
+    const url = buildShareUrl({
+      stops,
+      mode,
+      theme,
+      lens,
+      terms: activeTerms,
+      virtueWeights,
+      ribbonOpen,
+      ribbonLayer,
+    });
     if (navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText(url)
@@ -727,7 +786,7 @@ export default function UniverseExperience() {
     } else {
       showJourneyNotice("Clipboard unavailable");
     }
-  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, showJourneyNotice]);
+  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, ribbonOpen, ribbonLayer, showJourneyNotice]);
 
   const handleExportPostcard = useCallback(
     (format: "svg" | "png") => {
@@ -774,6 +833,8 @@ export default function UniverseExperience() {
     setTrailIds([]);
     setActiveMood(null);
     setMoodHighlightIds(null);
+    setActiveIyalKey(null);
+    setRibbonHoveredId(null);
     setVirtueWeights({ ...DEFAULT_VIRTUE_WEIGHTS });
     setResetSignal((s) => s + 1);
   }, [handleDismissPreview]);
@@ -792,14 +853,14 @@ export default function UniverseExperience() {
         lens={lens}
         theme={theme}
         selectedId={selectedId}
-        hoveredId={hoveredId}
+        hoveredId={ribbonHoveredId ?? hoveredId}
         previewNodeId={previewNodeId}
         connectedChapters={connectedChapters}
         hoverCardRef={hoverCardRef}
         activeLifeStage={activeLifeStage}
         virtueWeights={virtueWeights}
         activeMotif={activeMotif}
-        searchHighlightIds={searchHighlightIds}
+        searchHighlightIds={combinedHighlightIds}
         moodHighlightIds={moodHighlightIds}
         concordanceArcs={concordanceArcs}
         concordanceHighlightIds={concordanceHighlightIds}
@@ -869,6 +930,50 @@ export default function UniverseExperience() {
           concordanceSummary={concordanceSummary}
           onJumpConcordanceMatch={handleJumpConcordanceMatch}
           onClearConcordance={() => setActiveTerms([])}
+          ribbonOpen={ribbonOpen}
+          onToggleRibbon={() => {
+            setRibbonOpen((prev) => {
+              if (prev) setRibbonHoveredId(null);
+              return !prev;
+            });
+          }}
+          ribbonSlot={
+            ribbonOpen && !lanternMode ? (
+              <IyalArcRibbon
+                nodes={UNIVERSE_DATA.nodes}
+                conceptLinks={UNIVERSE_DATA.conceptLinks}
+                lifeStages={UNIVERSE_DATA.lifeStages}
+                concordanceArcs={concordanceArcs}
+                activeTerms={activeTerms}
+                selectedId={selectedId}
+                hoveredId={ribbonHoveredId ?? hoveredId}
+                activeLayer={ribbonLayer}
+                activeIyalKey={activeIyalKey}
+                theme={theme}
+                reducedMotion={reducedMotion}
+                onChangeLayer={setRibbonLayer}
+                onToggleIyal={setActiveIyalKey}
+                onSelectNode={handleSelectNode}
+                onHoverNode={setRibbonHoveredId}
+                onQuickTerm={(term) => {
+                  if (!concordance) {
+                    void fetchConcordance()
+                      .then((data) => {
+                        setConcordance(data);
+                        setActiveTerms([term]);
+                      })
+                      .catch(() => {});
+                  } else {
+                    setActiveTerms([term]);
+                  }
+                }}
+                onClose={() => {
+                  setRibbonOpen(false);
+                  setRibbonHoveredId(null);
+                }}
+              />
+            ) : null
+          }
           onSelectMotif={setActiveMotif}
           onOpenFirstMotifChapter={handleSelectNode}
         />
