@@ -7,6 +7,7 @@ const INDEX_OUT = path.join(ROOT, "src", "data", "universe-index.json");
 const KURALS_DIR = path.join(ROOT, "public", "data", "kurals");
 const SEARCH_OUT = path.join(ROOT, "public", "data", "search-corpus.json");
 const CONCORDANCE_OUT = path.join(ROOT, "public", "data", "concordance-index.json");
+const PROSODY_OUT = path.join(ROOT, "public", "data", "prosody-index.json");
 
 // Unicode-aware Tamil grapheme counter (UTF-16 code units undercount base+vowel-sign words like மழை/கண்)
 const TA_SEGMENTER = new Intl.Segmenter("ta", { granularity: "grapheme" });
@@ -384,6 +385,14 @@ function main() {
   const conceptToChapters = new Map(CONCEPTS.map((c) => [c.key, []]));
   const motifMatches = new Map(ULLURAI_META.map((m) => [m.id, { chapters: new Map(), kurals: [] }]));
   const chapterHermeneutics = new Map(); // id -> { spread, domVoice, voiceShare }
+  const chapterStyle = new Map(); // id -> { p: [mv,kl,sp], q: [mv,kl,sp] }
+  const chapterPolarity = new Map(); // id -> { polarity: [taNeg,enNeg,simile,isNegTitle], simileKurals }
+  const prosodyEntries = new Array(1330);
+  const prosodyTotals = { eb: 0, ee: 0, mb: 0, me: 0, rep: 0, s53: 0, iy: 0 };
+  const TA_NEG_RE = /இல்ல|இல்லை|இலர்|இலன்|இல|இன்றி|அல்ல|அல்லது|அல்லா|வேண்டா|வேண்டாம்|ஒழி|தீமை|தீய|கொல்லா|பொய்யா|கள்ளா|அற்ற/;
+  const EN_NEG_RE = /\b(no|not|never|nor|nothing|none|without|cannot)\b/i;
+  const SIMILE_SAFE_RE = /(?:^|\s)(?:போல்|போல|போலும்|அன்ன|ஒப்ப|நிகர்)(?:\s|$)|போல\s|போல்\s|அற்று$|அற்றே$|அற்றால்(?:\s|$)|ஏய்ப்ப(?:\s|$)|அன்ன(?:\s|$)/;
+  const NEG_TITLE_RE = /ாமை$|ன்மை$/;
 
   const URAI_STOP_WORDS = new Set([
     "ஒரு", "என்று", "என்பது", "அது", "அவன்", "அவர்", "அந்த", "இந்த", "இல்லை", "உள்ளது", "ஆகும்",
@@ -501,6 +510,11 @@ function main() {
 
     // Idea 2 metrics: 3-way scholar wording spread & dominant voice char shares
     let mvLen = 0, klLen = 0, spLen = 0, spreadSum = 0;
+    const pCnt = [0, 0, 0]; // "(" gloss count [mv, kl, sp]
+    const qCnt = [0, 0, 0]; // "?" rhetorical question count [mv, kl, sp]
+    let taNegCount = 0;
+    let enNegCount = 0;
+    const simileKurals = [];
     const enrichedKurals = ch.kurals.map((k) => {
       const mv = k.urai.mu_varadarajanar;
       const kl = k.urai.kalaignar;
@@ -508,12 +522,35 @@ function main() {
       mvLen += mv.length;
       klLen += kl.length;
       spLen += sp.length;
+      if (mv.includes("(")) pCnt[0] += 1;
+      if (kl.includes("(")) pCnt[1] += 1;
+      if (sp.includes("(")) pCnt[2] += 1;
+      if (mv.includes("?")) qCnt[0] += 1;
+      if (kl.includes("?")) qCnt[1] += 1;
+      if (sp.includes("?")) qCnt[2] += 1;
+      const coupletText = `${k.line1} ${k.line2}`;
+      if (TA_NEG_RE.test(coupletText)) taNegCount += 1;
+      if (EN_NEG_RE.test(k.english_translation)) enNegCount += 1;
+      if (SIMILE_SAFE_RE.test(coupletText)) simileKurals.push(k.kural_number);
       const spread = kuralWordingSpread(mv, kl, sp);
       spreadSum += spread;
-      const seer = [
-        k.line1.trim().split(/\s+/).filter(Boolean).length,
-        k.line2.trim().split(/\s+/).filter(Boolean).length,
-      ];
+      const w1 = k.line1.trim().split(/\s+/).filter(Boolean);
+      const w2 = k.line2.trim().split(/\s+/).filter(Boolean);
+      const seer = [w1.length, w2.length];
+      // Prosody bitmask: 1=edugaiBase, 2=edugaiExact, 4=monaiBase, 8=monaiExact, 16=repeat, 32=sandhi53, 64=iyaibuExact
+      const g1 = [...TA_SEGMENTER.segment(w1[0] ?? "")].map((x) => x.segment);
+      const g2 = [...TA_SEGMENTER.segment(w2[0] ?? "")].map((x) => x.segment);
+      const l1g = [...TA_SEGMENTER.segment(k.line1.replace(/\s+/g, ""))].map((x) => x.segment);
+      const l2g = [...TA_SEGMENTER.segment(k.line2.replace(/\s+/g, ""))].map((x) => x.segment);
+      let mask = 0;
+      if (g1[1] && g2[1] && g1[1][0] === g2[1][0]) { mask |= 1; prosodyTotals.eb += 1; }
+      if (g1[1] && g2[1] && g1[1] === g2[1]) { mask |= 2; prosodyTotals.ee += 1; }
+      if (g1[0] && g2[0] && g1[0][0] === g2[0][0]) { mask |= 4; prosodyTotals.mb += 1; }
+      if (g1[0] && g2[0] && g1[0] === g2[0]) { mask |= 8; prosodyTotals.me += 1; }
+      if (w1[0] && w1[0] === w2[0]) { mask |= 16; prosodyTotals.rep += 1; }
+      if (seer[0] !== 4 || seer[1] !== 3) { mask |= 32; prosodyTotals.s53 += 1; }
+      if (l1g.length > 0 && l2g.length > 0 && l1g[l1g.length - 1] === l2g[l2g.length - 1]) { mask |= 64; prosodyTotals.iy += 1; }
+      prosodyEntries[k.kural_number - 1] = [mask, l1g.length + l2g.length];
       return {
         n: k.kural_number,
         l1: k.line1,
@@ -525,6 +562,11 @@ function main() {
         spread,
         seer,
       };
+    });
+    chapterStyle.set(ch.athikaram_number, { p: pCnt, q: qCnt });
+    chapterPolarity.set(ch.athikaram_number, {
+      polarity: [taNegCount, enNegCount, simileKurals.length, NEG_TITLE_RE.test(ch.athikaram_tamil) ? 1 : 0],
+      simileKurals,
     });
     const totalVoiceLen = Math.max(1, mvLen + klLen + spLen);
     const domVoice = mvLen >= klLen && mvLen >= spLen ? "mv" : klLen >= spLen ? "kl" : "sp";
@@ -837,6 +879,8 @@ function main() {
       .slice(0, 4)
       .map(([k]) => k);
     const herm = chapterHermeneutics.get(id);
+    const sty = chapterStyle.get(id);
+    const pol = chapterPolarity.get(id);
     return {
       id,
       tamil: ch.athikaram_tamil,
@@ -853,6 +897,9 @@ function main() {
       spread: herm?.spread ?? 0,
       domVoice: herm?.domVoice ?? "mv",
       voiceShare: herm?.voiceShare ?? { mv: 0.33, kl: 0.33, sp: 0.34 },
+      styleCounts: sty ?? { p: [0, 0, 0], q: [0, 0, 0] },
+      polarity: pol?.polarity ?? [0, 0, 0, 0],
+      simileKurals: pol?.simileKurals ?? [],
       coords: coordsMap.get(id),
     };
   });
@@ -884,6 +931,7 @@ function main() {
 
   fs.writeFileSync(INDEX_OUT, JSON.stringify(universeIndex), "utf-8");
   fs.writeFileSync(SEARCH_OUT, JSON.stringify(searchCorpus), "utf-8");
+  fs.writeFileSync(PROSODY_OUT, JSON.stringify({ v: 1, k: prosodyEntries }), "utf-8");
 
   // Build compact word-as-portal concordance index (public/data/concordance-index.json)
 // Boundary-safe Tamil stem match preventing bare-consonant prefix leaks (e.g., தரும matching தரும், கால matching கால், கற்க matching மகற்கு)
@@ -1051,8 +1099,12 @@ function matchesConceptStem(tok, st) {
   const idxBytes = fs.statSync(INDEX_OUT).size;
   const searchBytes = fs.statSync(SEARCH_OUT).size;
   const concBytes = fs.statSync(CONCORDANCE_OUT).size;
+  const prosodyBytes = fs.statSync(PROSODY_OUT).size;
   if (concBytes > 250 * 1024) {
     throw new Error(`concordance-index.json exceeded 250KB budget (${(concBytes / 1024).toFixed(1)}KB)`);
+  }
+  if (prosodyBytes > 40 * 1024) {
+    throw new Error(`prosody-index.json exceeded 40KB budget (${(prosodyBytes / 1024).toFixed(1)}KB)`);
   }
 
   // Confirm all previously isolated chapters (no conceptLinks edge) now have >=1 concordance portal
@@ -1081,6 +1133,7 @@ function matchesConceptStem(tok, st) {
     `conceptLinks=${conceptLinks.length} | gravityEdges=${gravityEdges.length} (multiDep=${multiDepCount}/129) | ` +
     `spread=${spreadMin}..${spreadMax} | helixRungs=${helixRungs.length} | stageCoverage=${coveredStages.size}/133 | ` +
     `index=${(idxBytes / 1024).toFixed(1)}KB | search=${(searchBytes / 1024).toFixed(1)}KB | ` +
+    `prosody=${(prosodyBytes / 1024).toFixed(1)}KB (eb=${prosodyTotals.eb}, ee=${prosodyTotals.ee}, mb=${prosodyTotals.mb}, me=${prosodyTotals.me}, rep=${prosodyTotals.rep}, s53=${prosodyTotals.s53}, iy=${prosodyTotals.iy}) | ` +
     `concordance=${(concBytes / 1024).toFixed(1)}KB (${Object.keys(concordanceTerms).length} terms, ${Object.keys(concordanceAliases).length} aliases, isolatedCovered=${isolatedCovered.length}/${isolatedIds.length})`
   );
   for (const m of ulluraiMotifs) {

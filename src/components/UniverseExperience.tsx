@@ -3,15 +3,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import rawIndex from "@/data/universe-index.json";
 import type {
+  AtlasTab,
   ConcordanceArc,
   ConcordanceIndex,
   ConcordanceTermMeta,
+  EthicsFilter,
   JourneyStop,
   KuralDetail,
   LensMode,
   LifeStageId,
   MotifId,
+  PaalKey,
+  ProsodyFilter,
+  ProsodyIndex,
   RibbonLayer,
+  ScholarStyleFilter,
   ThemeId,
   UniverseIndex,
   ViewMode,
@@ -36,10 +42,13 @@ import {
   buildIyalSegments,
   computeOrphanInfo,
 } from "@/lib/canonical-ribbon";
+import { matchingChaptersForProsody } from "@/lib/prosody";
+import { filterScholarNodes } from "@/lib/scholar-simplex";
+import { filterEthicsNodes } from "@/lib/polarity";
 import TopBar from "@/components/hud/TopBar";
 import MoodBar from "@/components/hud/MoodBar";
 import ModeDock from "@/components/hud/ModeDock";
-import IyalArcRibbon from "@/components/hud/IyalArcRibbon";
+import AtlasPanel from "@/components/hud/AtlasPanel";
 import NodeTooltip from "@/components/hud/NodeTooltip";
 import JourneyOverlay from "@/components/hud/JourneyOverlay";
 import KuralDrawer, { type ConnectedChapter } from "@/components/hud/KuralDrawer";
@@ -51,6 +60,27 @@ const TOKEN_PUNCT_RE = /[.,;?!:"'()\[\]{}\u200B-\u200D\uFEFF]/g;
 const MAX_CONCORDANCE_ARCS = 36;
 let concordanceCache: ConcordanceIndex | null = null;
 let concordancePromise: Promise<ConcordanceIndex> | null = null;
+let prosodyCache: ProsodyIndex | null = null;
+let prosodyPromise: Promise<ProsodyIndex> | null = null;
+
+function fetchProsody(): Promise<ProsodyIndex> {
+  if (prosodyCache) return Promise.resolve(prosodyCache);
+  if (prosodyPromise) return prosodyPromise;
+  prosodyPromise = fetch(dataUrl("/data/prosody-index.json"))
+    .then((res) => {
+      if (!res.ok) throw new Error("Failed to load prosody index");
+      return res.json() as Promise<ProsodyIndex>;
+    })
+    .then((json) => {
+      prosodyCache = json;
+      return json;
+    })
+    .catch((err) => {
+      prosodyPromise = null;
+      throw err;
+    });
+  return prosodyPromise;
+}
 
 function fetchConcordance(): Promise<ConcordanceIndex> {
   if (concordanceCache) return Promise.resolve(concordanceCache);
@@ -105,9 +135,18 @@ export default function UniverseExperience() {
   const [journeyNotice, setJourneyNotice] = useState<string | null>(null);
   const [searchHighlightIds, setSearchHighlightIds] = useState<Set<number> | null>(null);
   const [ribbonOpen, setRibbonOpen] = useState(false);
+  const [atlasTab, setAtlasTab] = useState<AtlasTab>("spine");
   const [ribbonLayer, setRibbonLayer] = useState<RibbonLayer>("cross");
   const [activeIyalKey, setActiveIyalKey] = useState<string | null>(null);
   const [ribbonHoveredId, setRibbonHoveredId] = useState<number | null>(null);
+  const [prosodyFilter, setProsodyFilter] = useState<ProsodyFilter>("all");
+  const [scholarFilter, setScholarFilter] = useState<ScholarStyleFilter>("all");
+  const [ethicsFilter, setEthicsFilter] = useState<EthicsFilter>("all");
+  const [atlasPaalFilter, setAtlasPaalFilter] = useState<PaalKey | "all">("all");
+  const [prosody, setProsody] = useState<ProsodyIndex | null>(prosodyCache);
+  const [prosodyLoading, setProsodyLoading] = useState(false);
+  const [prosodyError, setProsodyError] = useState<string | null>(null);
+  const [compareSignal, setCompareSignal] = useState(0);
   const [concordance, setConcordance] = useState<ConcordanceIndex | null>(concordanceCache);
   const [activeTerms, setActiveTerms] = useState<string[]>([]);
   const [resetSignal, setResetSignal] = useState(0);
@@ -184,8 +223,12 @@ export default function UniverseExperience() {
       if (decoded.lens) setLens(decoded.lens);
       if (decoded.virtueWeights) setVirtueWeights(decoded.virtueWeights);
       if (decoded.terms) setActiveTerms(decoded.terms);
-      if (decoded.ribbonOpen) setRibbonOpen(true);
+      if (decoded.atlasOpen || decoded.ribbonOpen) setRibbonOpen(true);
+      if (decoded.atlasTab) setAtlasTab(decoded.atlasTab);
       if (decoded.ribbonLayer) setRibbonLayer(decoded.ribbonLayer);
+      if (decoded.prosodyFilter) setProsodyFilter(decoded.prosodyFilter);
+      if (decoded.scholarFilter) setScholarFilter(decoded.scholarFilter);
+      if (decoded.ethicsFilter) setEthicsFilter(decoded.ethicsFilter);
       if (decoded.stops && decoded.stops.length > 0) {
         setTrailIds(decoded.stops.map((s) => s.c).slice(-8));
         setSelectedId(decoded.stops[0].c);
@@ -224,14 +267,39 @@ export default function UniverseExperience() {
         lens,
         terms: activeTerms,
         virtueWeights,
-        ribbonOpen,
+        atlasOpen: ribbonOpen,
+        atlasTab,
         ribbonLayer,
+        prosodyFilter,
+        scholarFilter,
+        ethicsFilter,
       });
       const nextUrl = q ? `${window.location.pathname}?${q}` : window.location.pathname;
       window.history.replaceState(null, "", nextUrl);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, ribbonOpen, ribbonLayer]);
+  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, ribbonOpen, atlasTab, ribbonLayer, prosodyFilter, scholarFilter, ethicsFilter]);
+
+  const loadProsody = useCallback(() => {
+    if (prosody || prosodyLoading) return;
+    setProsodyLoading(true);
+    setProsodyError(null);
+    fetchProsody()
+      .then((json) => {
+        setProsody(json);
+        setProsodyLoading(false);
+      })
+      .catch(() => {
+        setProsodyError("Could not load prosody index.");
+        setProsodyLoading(false);
+      });
+  }, [prosody, prosodyLoading]);
+
+  useEffect(() => {
+    if (ribbonOpen && atlasTab === "prosody" && !prosody) {
+      loadProsody();
+    }
+  }, [ribbonOpen, atlasTab, prosody, loadProsody]);
 
   // Respect prefers-reduced-motion
   useEffect(() => {
@@ -299,6 +367,14 @@ export default function UniverseExperience() {
           setActiveTerms([]);
         } else if (activeIyalKey != null) {
           setActiveIyalKey(null);
+        } else if (atlasTab === "prosody" && prosodyFilter !== "all") {
+          setProsodyFilter("all");
+        } else if (atlasTab === "scholars" && (scholarFilter !== "all" || atlasPaalFilter !== "all")) {
+          setScholarFilter("all");
+          setAtlasPaalFilter("all");
+        } else if (atlasTab === "ethics" && (ethicsFilter !== "all" || atlasPaalFilter !== "all")) {
+          setEthicsFilter("all");
+          setAtlasPaalFilter("all");
         } else if (ribbonOpen) {
           setRibbonOpen(false);
           setRibbonHoveredId(null);
@@ -327,7 +403,7 @@ export default function UniverseExperience() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [previewNodeId, handleDismissPreview, playingJourney, reciting, activeTerms.length, activeIyalKey, ribbonOpen, lanternMode, selectedId, activeMotif, activeLifeStage]);
+  }, [previewNodeId, handleDismissPreview, playingJourney, reciting, activeTerms.length, activeIyalKey, atlasTab, prosodyFilter, scholarFilter, ethicsFilter, atlasPaalFilter, ribbonOpen, lanternMode, selectedId, activeMotif, activeLifeStage]);
 
   const nodeById = useMemo(
     () => new Map(UNIVERSE_DATA.nodes.map((n) => [n.id, n])),
@@ -346,13 +422,25 @@ export default function UniverseExperience() {
 
   const ribbonHighlightIds = useMemo<Set<number> | null>(() => {
     if (!ribbonOpen) return null;
-    if (activeIyalKey != null) {
-      const seg = ribbonIyalSegments.find((s) => s.key === activeIyalKey);
-      return seg ? new Set(seg.chapterIds) : null;
+    if (atlasTab === "spine") {
+      if (activeIyalKey != null) {
+        const seg = ribbonIyalSegments.find((s) => s.key === activeIyalKey);
+        return seg ? new Set(seg.chapterIds) : null;
+      }
+      if (ribbonLayer === "orphans") return ribbonOrphanIds;
+      return null;
     }
-    if (ribbonLayer === "orphans") return ribbonOrphanIds;
+    if (atlasTab === "prosody") {
+      return prosody ? matchingChaptersForProsody(prosody, prosodyFilter) : null;
+    }
+    if (atlasTab === "scholars") {
+      return filterScholarNodes(UNIVERSE_DATA.nodes, scholarFilter, atlasPaalFilter);
+    }
+    if (atlasTab === "ethics") {
+      return filterEthicsNodes(UNIVERSE_DATA.nodes, ethicsFilter, atlasPaalFilter);
+    }
     return null;
-  }, [ribbonOpen, activeIyalKey, ribbonIyalSegments, ribbonLayer, ribbonOrphanIds]);
+  }, [ribbonOpen, atlasTab, activeIyalKey, ribbonIyalSegments, ribbonLayer, ribbonOrphanIds, prosody, prosodyFilter, scholarFilter, ethicsFilter, atlasPaalFilter]);
 
   const combinedHighlightIds = useMemo<Set<number> | null>(() => {
     if (searchHighlightIds && ribbonHighlightIds) {
@@ -775,8 +863,12 @@ export default function UniverseExperience() {
       lens,
       terms: activeTerms,
       virtueWeights,
-      ribbonOpen,
+      atlasOpen: ribbonOpen,
+      atlasTab,
       ribbonLayer,
+      prosodyFilter,
+      scholarFilter,
+      ethicsFilter,
     });
     if (navigator.clipboard?.writeText) {
       navigator.clipboard
@@ -786,7 +878,7 @@ export default function UniverseExperience() {
     } else {
       showJourneyNotice("Clipboard unavailable");
     }
-  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, ribbonOpen, ribbonLayer, showJourneyNotice]);
+  }, [trailIds, selectedId, highlightKural, mode, theme, lens, activeTerms, virtueWeights, ribbonOpen, atlasTab, ribbonLayer, prosodyFilter, scholarFilter, ethicsFilter, showJourneyNotice]);
 
   const handleExportPostcard = useCallback(
     (format: "svg" | "png") => {
@@ -835,6 +927,10 @@ export default function UniverseExperience() {
     setMoodHighlightIds(null);
     setActiveIyalKey(null);
     setRibbonHoveredId(null);
+    setProsodyFilter("all");
+    setScholarFilter("all");
+    setEthicsFilter("all");
+    setAtlasPaalFilter("all");
     setVirtueWeights({ ...DEFAULT_VIRTUE_WEIGHTS });
     setResetSignal((s) => s + 1);
   }, [handleDismissPreview]);
@@ -939,7 +1035,12 @@ export default function UniverseExperience() {
           }}
           ribbonSlot={
             ribbonOpen && !lanternMode ? (
-              <IyalArcRibbon
+              <AtlasPanel
+                activeTab={atlasTab}
+                onChangeTab={(nextTab) => {
+                  setAtlasTab(nextTab);
+                  setRibbonHoveredId(null);
+                }}
                 nodes={UNIVERSE_DATA.nodes}
                 conceptLinks={UNIVERSE_DATA.conceptLinks}
                 lifeStages={UNIVERSE_DATA.lifeStages}
@@ -947,13 +1048,29 @@ export default function UniverseExperience() {
                 activeTerms={activeTerms}
                 selectedId={selectedId}
                 hoveredId={ribbonHoveredId ?? hoveredId}
-                activeLayer={ribbonLayer}
+                ribbonLayer={ribbonLayer}
                 activeIyalKey={activeIyalKey}
+                prosody={prosody}
+                prosodyLoading={prosodyLoading}
+                prosodyError={prosodyError}
+                onRetryProsody={loadProsody}
+                prosodyFilter={prosodyFilter}
+                scholarFilter={scholarFilter}
+                ethicsFilter={ethicsFilter}
+                paalFilter={atlasPaalFilter}
                 theme={theme}
                 reducedMotion={reducedMotion}
-                onChangeLayer={setRibbonLayer}
+                onChangeRibbonLayer={setRibbonLayer}
                 onToggleIyal={setActiveIyalKey}
+                onChangeProsodyFilter={setProsodyFilter}
+                onChangeScholarFilter={setScholarFilter}
+                onChangeEthicsFilter={setEthicsFilter}
+                onChangePaalFilter={setAtlasPaalFilter}
                 onSelectNode={handleSelectNode}
+                onSelectScholarNode={(id) => {
+                  setCompareSignal((n) => n + 1);
+                  handleSelectNode(id);
+                }}
                 onHoverNode={setRibbonHoveredId}
                 onQuickTerm={(term) => {
                   if (!concordance) {
@@ -1067,6 +1184,7 @@ export default function UniverseExperience() {
           onToggleTerm={handleToggleTerm}
           onClearTerms={() => setActiveTerms([])}
           onJumpConcordanceMatch={handleJumpConcordanceMatch}
+          initialCompareSignal={compareSignal}
           onClose={() => {
             stopTamilSpeech();
             setReciting(false);

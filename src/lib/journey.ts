@@ -1,9 +1,13 @@
 import type {
   AthikaramNode,
+  AtlasTab,
+  EthicsFilter,
   JourneyState,
   JourneyStop,
   LensMode,
+  ProsodyFilter,
   RibbonLayer,
+  ScholarStyleFilter,
   ThemeId,
   ViewMode,
   VirtueId,
@@ -15,6 +19,10 @@ const VALID_MODES = new Set<ViewMode>(["universe", "helix", "gravity", "ullurai"
 const VALID_THEMES = new Set<ThemeId>(["cosmic-dark", "abyss-blue", "daylight", "palm-leaf"]);
 const VALID_LENSES = new Set<LensMode>(["paal", "spread", "voice"]);
 const VALID_RIBBON_LAYERS = new Set<RibbonLayer>(["cross", "same", "orphans", "helix", "concordance"]);
+const VALID_ATLAS_TABS = new Set<AtlasTab>(["spine", "prosody", "scholars", "ethics"]);
+const VALID_PROSODY_FILTERS = new Set<ProsodyFilter>(["all", "edugai", "monai", "dual", "repeat", "sandhi53", "iyaibu"]);
+const VALID_SCHOLAR_FILTERS = new Set<ScholarStyleFilter>(["all", "ties", "mvParen", "spQuestion", "klLead"]);
+const VALID_ETHICS_FILTERS = new Set<EthicsFilter>(["all", "negTitle", "taNeg", "enNeg", "simile", "pairs"]);
 const MAX_STOPS = 12;
 
 export interface StarterJourney {
@@ -100,9 +108,22 @@ export function encodeJourney(state: Partial<JourneyState>): string {
       );
     }
   }
-  if (state.ribbonOpen) params.set("rib", "1");
+  const openAtlas = Boolean(state.atlasOpen ?? state.ribbonOpen);
+  if (openAtlas) params.set("atl", "1");
+  if (state.atlasTab && state.atlasTab !== "spine") {
+    params.set("tab", state.atlasTab);
+  }
   if (state.ribbonLayer && state.ribbonLayer !== "cross") {
     params.set("rl", state.ribbonLayer);
+  }
+  if (state.prosodyFilter && state.prosodyFilter !== "all") {
+    params.set("pf", state.prosodyFilter);
+  }
+  if (state.scholarFilter && state.scholarFilter !== "all") {
+    params.set("sf", state.scholarFilter);
+  }
+  if (state.ethicsFilter && state.ethicsFilter !== "all") {
+    params.set("ef", state.ethicsFilter);
   }
   return params.toString();
 }
@@ -177,13 +198,39 @@ export function decodeJourney(search: string): Partial<JourneyState> | null {
     }
   }
 
-  if (params.get("rib") === "1") {
+  if (params.get("atl") === "1") {
+    out.atlasOpen = true;
     out.ribbonOpen = true;
+    hasAny = true;
+  } else if (params.get("rib") === "1") {
+    out.atlasOpen = true;
+    out.ribbonOpen = true;
+    out.atlasTab = "spine";
+    hasAny = true;
+  }
+  const tabRaw = params.get("tab") as AtlasTab | null;
+  if (tabRaw && VALID_ATLAS_TABS.has(tabRaw)) {
+    out.atlasTab = tabRaw;
     hasAny = true;
   }
   const rlRaw = params.get("rl") as RibbonLayer | null;
   if (rlRaw && VALID_RIBBON_LAYERS.has(rlRaw)) {
     out.ribbonLayer = rlRaw;
+    hasAny = true;
+  }
+  const pfRaw = params.get("pf") as ProsodyFilter | null;
+  if (pfRaw && VALID_PROSODY_FILTERS.has(pfRaw)) {
+    out.prosodyFilter = pfRaw;
+    hasAny = true;
+  }
+  const sfRaw = params.get("sf") as ScholarStyleFilter | null;
+  if (sfRaw && VALID_SCHOLAR_FILTERS.has(sfRaw)) {
+    out.scholarFilter = sfRaw;
+    hasAny = true;
+  }
+  const efRaw = params.get("ef") as EthicsFilter | null;
+  if (efRaw && VALID_ETHICS_FILTERS.has(efRaw)) {
+    out.ethicsFilter = efRaw;
     hasAny = true;
   }
 

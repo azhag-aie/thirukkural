@@ -473,15 +473,15 @@ export default function ModeDock({
             <button
               type="button"
               aria-pressed={Boolean(ribbonOpen)}
-              aria-label="Toggle canonical 1 to 133 Iyal arc ribbon"
-              title="Canonical 1–133 Iyal Arc Ribbon"
+              aria-label="Toggle Thirukkural Atlas visualizations"
+              title="Thirukkural Atlas (Spine · Prosody · Scholars · Ethics)"
               onClick={onToggleRibbon}
               className="focus-ring flex min-h-11 min-w-[46px] shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 opacity-80 transition-colors hover:bg-[var(--surface-hover)] hover:opacity-100 aria-[pressed=true]:bg-[var(--accent)] aria-[pressed=true]:font-semibold aria-[pressed=true]:text-[var(--on-accent)] aria-[pressed=true]:opacity-100 sm:min-w-[82px] sm:flex-row sm:gap-1.5 sm:px-3"
             >
               <GitCommitHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
               <div className="flex flex-col items-center leading-none sm:items-start">
-                <span className="font-tamil whitespace-nowrap text-[10px] sm:text-xs">வரிசை</span>
-                <span className="hidden text-[10px] opacity-75 sm:block">Spine</span>
+                <span className="font-tamil whitespace-nowrap text-[10px] sm:text-xs">அட்லஸ்</span>
+                <span className="hidden text-[10px] opacity-75 sm:block">Atlas</span>
               </div>
             </button>
           </>

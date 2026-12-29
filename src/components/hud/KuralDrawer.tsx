@@ -119,6 +119,7 @@ interface KuralDrawerProps {
   onToggleTerm: (canonicalKey: string) => void;
   onClearTerms: () => void;
   onJumpConcordanceMatch: (dir: 1 | -1) => void;
+  initialCompareSignal?: number;
   onClose: () => void;
   onNavigateChapter: (id: number, kuralNumber?: number) => void;
 }
@@ -148,6 +149,7 @@ export default function KuralDrawer({
   onToggleTerm,
   onClearTerms,
   onJumpConcordanceMatch,
+  initialCompareSignal,
   onClose,
   onNavigateChapter,
 }: KuralDrawerProps) {
@@ -257,6 +259,13 @@ export default function KuralDrawer({
       el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [highlightKural, detail]);
+
+  // Open side-by-side 3-scholar view when jumped from Scholar Simplex
+  useEffect(() => {
+    if (initialCompareSignal && initialCompareSignal > 0) {
+      setCompareAll(true);
+    }
+  }, [initialCompareSignal]);
 
   useEffect(() => {
     return () => stopTamilSpeech();

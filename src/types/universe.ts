@@ -4,6 +4,27 @@ export type LensMode = "paal" | "spread" | "voice";
 
 export type RibbonLayer = "cross" | "same" | "orphans" | "helix" | "concordance";
 
+export type AtlasTab = "spine" | "prosody" | "scholars" | "ethics";
+
+export type ProsodyFilter = "all" | "edugai" | "monai" | "dual" | "repeat" | "sandhi53" | "iyaibu";
+
+export type ScholarStyleFilter = "all" | "ties" | "mvParen" | "spQuestion" | "klLead";
+
+export type EthicsFilter = "all" | "negTitle" | "taNeg" | "enNeg" | "simile" | "pairs";
+
+export interface ProsodyIndex {
+  v: number;
+  /** Indexed 0..1329 (kuralNumber = i + 1): [bitmask, graphemeLen] */
+  k: Array<[number, number]>;
+}
+
+export interface NodeStyleCounts {
+  /** Kurals containing "(" parenthetical glosses for [mv, kl, sp] */
+  p: [number, number, number];
+  /** Kurals containing "?" rhetorical questions for [mv, kl, sp] */
+  q: [number, number, number];
+}
+
 export type CommentatorId = "mv" | "kl" | "sp";
 
 export type ThemeId = "cosmic-dark" | "abyss-blue" | "daylight" | "palm-leaf";
@@ -41,6 +62,12 @@ export interface AthikaramNode {
   /** Scholar with the longest average commentary in this chapter */
   domVoice?: CommentatorId;
   voiceShare?: Record<CommentatorId, number>;
+  /** Rhetorical style counts across 10 Kurals: "(" gloss & "?" question */
+  styleCounts?: NodeStyleCounts;
+  /** [taNegCount, enNegCount, simileCount, isNegTitleFlag(0|1)] */
+  polarity?: [number, number, number, 0 | 1];
+  /** Kural numbers matching word-bounded Uvamai simile markers */
+  simileKurals?: number[];
   coords: {
     universe: Vec3;
     helix: Vec3;
@@ -197,4 +224,9 @@ export interface JourneyState {
   virtueWeights: Record<VirtueId, number>;
   ribbonOpen?: boolean;
   ribbonLayer?: RibbonLayer;
+  atlasOpen?: boolean;
+  atlasTab?: AtlasTab;
+  prosodyFilter?: ProsodyFilter;
+  scholarFilter?: ScholarStyleFilter;
+  ethicsFilter?: EthicsFilter;
 }

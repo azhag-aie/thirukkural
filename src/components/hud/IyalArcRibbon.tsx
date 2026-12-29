@@ -41,6 +41,7 @@ interface IyalArcRibbonProps {
   onHoverNode: (id: number | null) => void;
   onQuickTerm?: (term: string) => void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
 const VIEW_W = 1064;
@@ -89,6 +90,7 @@ export default function IyalArcRibbon({
   onHoverNode,
   onQuickTerm,
   onClose,
+  embedded = false,
 }: IyalArcRibbonProps) {
   const palette = THEMES[theme];
   const [cursorId, setCursorId] = useState<number>(selectedId ?? 1);
@@ -339,10 +341,15 @@ export default function IyalArcRibbon({
 
   const transitionCls = reducedMotion ? "" : "motion-safe:transition-[opacity,stroke-width] motion-safe:duration-150";
 
+  const Wrapper = embedded ? "div" : "section";
   return (
-    <section
-      aria-label="Canonical 1 to 133 Iyal arc ribbon"
-      className="glass-panel-strong pointer-events-auto flex w-full max-w-5xl flex-col gap-1.5 rounded-2xl px-3 py-2 text-xs sm:px-4"
+    <Wrapper
+      aria-label={embedded ? undefined : "Canonical 1 to 133 Iyal arc ribbon"}
+      className={
+        embedded
+          ? "flex w-full flex-col gap-1.5 text-xs"
+          : "glass-panel-strong pointer-events-auto flex w-full max-w-5xl flex-col gap-1.5 rounded-2xl px-3 py-2 text-xs sm:px-4"
+      }
     >
       {/* Top toolbar row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -407,14 +414,16 @@ export default function IyalArcRibbon({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close canonical Iyal arc ribbon"
-          className="focus-ring flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--glass-border)] hover:bg-[var(--surface-hover)] sm:h-8 sm:w-8"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {!embedded && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close canonical Iyal arc ribbon"
+            className="focus-ring flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--glass-border)] hover:bg-[var(--surface-hover)] sm:h-8 sm:w-8"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {/* Live readout & legend line */}
@@ -755,6 +764,6 @@ export default function IyalArcRibbon({
           </table>
         </div>
       )}
-    </section>
+    </Wrapper>
   );
 }
