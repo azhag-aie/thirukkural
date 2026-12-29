@@ -6,6 +6,103 @@ const INPUT_PATH = path.join(ROOT, "src", "data", "thirukkural_athikaram_wise.js
 const INDEX_OUT = path.join(ROOT, "src", "data", "universe-index.json");
 const KURALS_DIR = path.join(ROOT, "public", "data", "kurals");
 const SEARCH_OUT = path.join(ROOT, "public", "data", "search-corpus.json");
+const CONCORDANCE_OUT = path.join(ROOT, "public", "data", "concordance-index.json");
+
+// Unicode-aware Tamil grapheme counter (UTF-16 code units undercount base+vowel-sign words like மழை/கண்)
+const TA_SEGMENTER = new Intl.Segmenter("ta", { granularity: "grapheme" });
+const PUNCT_RE = /[.,;?!:"'()\[\]{}\u200B-\u200D\uFEFF]/g;
+const graphemeCount = (s) => [...TA_SEGMENTER.segment(s)].length;
+const cleanTamilToken = (tok) => tok.replace(PUNCT_RE, "").trim();
+
+// High-frequency grammatical/metrical fragments that produce noisy concordance rays
+const STOPWORD_ROOTS = new Set([
+  "படும்", "படு", "தரும்", "தரு", "கெடும்", "கெடு", "விடல்", "விடு", "விடும்",
+  "யவர்", "தவர்", "பவர்", "வார்", "தார்", "உடைய", "எல்லாம்", "எல்லா", "எனின்",
+  "என", "எனல்", "என்று", "என்னும்", "வேண்டும்", "கொளல்", "தற்று", "தில்",
+  "அரிது", "இனிது", "நன்று", "கொல்லோ", "ஆற்றின்", "செயின்", "செயல்", "செய்யும்",
+  "பெறின்", "இல்", "இல்லை", "அல்ல", "அல்லது", "அல்லால்", "அது", "அதை", "அதன்",
+  "இது", "இதை", "இதன்", "உள்ள", "உண்டு", "உண்டோ", "மற்று", "தாமே", "தானே",
+  "தமக்கு", "தமது", "பிறர்", "பிற", "தக்க", "போல", "ஆக", "ஆயின்", "ஆகிய",
+  "எவன்", "யாது", "யாரும்", "மிக", "மிகு", "நிலை", "வகையான்", "வகை", "மாட்டு",
+  "உலகு", "உலகம்", "உலகத்து", "இன்பம்", "இன்னா", "துடைத்து", "துணை",
+  "அன்றி", "அன்றோ", "என்ப", "என்பது", "என்பர்", "மன்னர்", "வேந்தன்", "கண்ணும்",
+  "கடை", "தலை", "வேண்ட", "வேண்டா", "பொருட்டு", "குறித்து", "வந்து", "சென்று",
+  "கொண்டு", "நின்று", "கண்டு", "உற்று", "அற்றால்", "அற்றே", "போல்", "யார்",
+]);
+
+// Combining vowel-sign Tamil suffix patterns ordered longest-first
+const TA_SUFFIX_RULES = [
+  // Plural + case suffixes
+  ["ங்களின்", ""],
+  ["ங்களால்", ""],
+  ["ங்களில்", ""],
+  ["ங்களை", ""],
+  ["ங்கள்", ""],
+  // Geminated த்த + case suffixes (e.g., காலத்தின் -> காலம்)
+  ["த்திற்கு", "ம்"],
+  ["த்தோடு", "ம்"],
+  ["த்தால்", "ம்"],
+  ["த்தின்", "ம்"],
+  ["த்தில்", "ம்"],
+  ["த்தைப்", "ம்"],
+  ["த்தை", "ம்"],
+  ["த்து", "ம்"],
+  // Dative / instrumental / locative / genitive / sociative (combining signs, NOT standalone vowels)
+  ["ிற்கும்", ""],
+  ["ிற்கு", ""],
+  ["ினால்", ""],
+  ["ினில்", ""],
+  ["ினும்", ""],
+  ["க்கும்", ""],
+  ["க்கு", ""],
+  ["க்கே", ""],
+  ["யால்", ""],
+  ["யின்", ""],
+  ["யில்", ""],
+  ["யும்", ""],
+  ["யை", ""],
+  ["யோ", ""],
+  ["ால்", ""],
+  ["ில்", ""],
+  ["ின்", ""],
+  ["ோடு", ""],
+  ["ுடன்", ""],
+  ["உம்", ""],
+  ["ும்", ""],
+  ["ை", ""],
+  ["ோ", ""],
+  ["ே", ""],
+];
+
+function stripSandhiPulli(w) {
+  return w.replace(/[கசதப]்$/u, "");
+}
+
+function generateStemCandidates(rawToken) {
+  const cleaned = stripSandhiPulli(cleanTamilToken(rawToken));
+  if (!cleaned) return [];
+  const candidates = [cleaned];
+  for (const [suf, replaceWith] of TA_SUFFIX_RULES) {
+    if (!cleaned.endsWith(suf)) continue;
+    const stem = cleaned.slice(0, -suf.length);
+    if (graphemeCount(stem) < 2) continue;
+    const base = stripSandhiPulli(stem + replaceWith);
+    candidates.push(base);
+    if (!replaceWith) {
+      // Collapse doubled nasal/liquid first (e.g., கண்ணும் -> கண்ண -> கண்)
+      if (/([ணனலள])\u0BCD\1$/u.test(base)) {
+        candidates.push(base.slice(0, -1) + "\u0BCD");
+      }
+      // If stripping left a bare consonant (e.g., கடல, பொருள, அன்ப), try pulli and -ு endings
+      if (/[\u0B95-\u0BB9]$/u.test(base)) {
+        candidates.push(`${base}்`);
+        candidates.push(`${base}ு`);
+      }
+    }
+    break;
+  }
+  return [...new Set(candidates.filter((c) => graphemeCount(c) >= 2))];
+}
 
 // Deterministic PRNG (Mulberry32) so builds are reproducible
 function createRng(seed) {
@@ -680,15 +777,198 @@ function main() {
   fs.writeFileSync(INDEX_OUT, JSON.stringify(universeIndex), "utf-8");
   fs.writeFileSync(SEARCH_OUT, JSON.stringify(searchCorpus), "utf-8");
 
+  // Build compact word-as-portal concordance index (public/data/concordance-index.json)
+// Boundary-safe Tamil stem match preventing bare-consonant prefix leaks (e.g., தரும matching தரும், கால matching கால், கற்க matching மகற்கு)
+const TA_VOWEL_OR_PULLI = /[\u0BBE-\u0BCD]/u;
+function matchesConceptStem(tok, st) {
+  if (!st || tok === st || stripSandhiPulli(tok) === st) return true;
+  if (st.includes(" ")) return false;
+  const endsWithBareConsonant = /[\u0B95-\u0BB9]$/u.test(st);
+  const checkAfter = (idx) => {
+    const next = tok[idx + st.length];
+    if (!next) return true;
+    // If stem ends in bare consonant (e.g., தரும, கற்க), forbid matching a following pulli/vowel sign that alters the syllable
+    return !endsWithBareConsonant || !TA_VOWEL_OR_PULLI.test(next);
+  };
+  if (tok.startsWith(st) && checkAfter(0)) return true;
+  // Allow clean compound-end noun matches (e.g., பெருங்கடல் -> கடல், தம்பொருள் -> பொருள்)
+  if (graphemeCount(st) >= 2 && tok.endsWith(st) && !endsWithBareConsonant) return true;
+  return false;
+}
+
+  // Layer 1: All 13 curated CONCEPTS families (scanning couplet + joined sandhi + Mu.Va. urai)
+  const concordanceTerms = {};
+  const concordanceAliases = {};
+  const conceptKeyByStem = new Map();
+  for (const c of CONCEPTS) {
+    const kuralSet = new Set();
+    for (const ch of raw) {
+      for (const k of ch.kurals) {
+        const spaced = `${k.line1} ${k.line2}`;
+        const joined = spaced.replace(/\s+/g, "");
+        const uText = k.urai?.mu_varadarajanar ?? "";
+        const hitSpaced = c.stems.some((st) => {
+          if (st.includes(" ")) return spaced.includes(st) || joined.includes(st.replace(/\s+/g, ""));
+          const pos = spaced.indexOf(st);
+          if (pos === -1) return false;
+          const next = spaced[pos + st.length];
+          if (/[\u0B95-\u0BB9]$/u.test(st) && next && TA_VOWEL_OR_PULLI.test(next)) return false;
+          return true;
+        });
+        if (hitSpaced || c.stems.some((st) => uText.includes(st))) {
+          kuralSet.add(k.kural_number);
+        }
+      }
+    }
+    const sorted = [...kuralSet].sort((a, b) => a - b);
+    if (sorted.length > 0) {
+      concordanceTerms[c.key] = { k: sorted, b: "concept", c: c.key };
+      for (const st of c.stems) {
+        if (!st.includes(" ")) conceptKeyByStem.set(st, c.key);
+      }
+    }
+  }
+
+  // Layer 2: Corpus-wide attested vocabulary across all 1,330 Kurals
+  const exactTokenFreq = new Map();
+  const exactTokenKurals = new Map();
+  const exactTokenChapters = new Map();
+  for (const ch of raw) {
+    const cid = ch.athikaram_number;
+    for (const k of ch.kurals) {
+      const seenInKural = new Set();
+      for (const rawTok of `${k.line1} ${k.line2}`.split(/\s+/)) {
+        const tok = cleanTamilToken(rawTok);
+        if (!tok || graphemeCount(tok) < 2) continue;
+        if (!seenInKural.has(tok)) {
+          seenInKural.add(tok);
+          exactTokenFreq.set(tok, (exactTokenFreq.get(tok) ?? 0) + 1);
+          if (!exactTokenKurals.has(tok)) exactTokenKurals.set(tok, new Set());
+          exactTokenKurals.get(tok).add(k.kural_number);
+          if (!exactTokenChapters.has(tok)) exactTokenChapters.set(tok, new Set());
+          exactTokenChapters.get(tok).add(cid);
+        }
+      }
+    }
+  }
+
+  // Map every cleaned surface token to either a curated concept family or best canonical stem
+  const stemGroups = new Map(); // canonical -> { kurals: Set, chapters: Set, surfaces: Set }
+  const ensureGroup = (key) => {
+    if (!stemGroups.has(key)) {
+      stemGroups.set(key, { kurals: new Set(), chapters: new Set(), surfaces: new Set() });
+    }
+    return stemGroups.get(key);
+  };
+
+  const attestedMatch = (tok) => {
+    // 1) Boundary-safe curated concept stem check
+    for (const [st, cKey] of conceptKeyByStem.entries()) {
+      if (matchesConceptStem(tok, st)) {
+        return { kind: "concept", key: cKey };
+      }
+    }
+    // 2) Suffix-stripped candidate matching an attested corpus token
+    const cands = generateStemCandidates(tok);
+    for (let i = 1; i < cands.length; i++) {
+      const cand = cands[i];
+      if (exactTokenFreq.has(cand) && !STOPWORD_ROOTS.has(cand)) {
+        return { kind: "stem", key: cand };
+      }
+    }
+    // 3) Fall back to shortest clean surface/stem bucket
+    const base = stripSandhiPulli(tok);
+    return { kind: "token", key: base };
+  };
+
+  for (const [tok, kSet] of exactTokenKurals.entries()) {
+    const chSet = exactTokenChapters.get(tok);
+    const match = attestedMatch(tok);
+    if (match.kind === "concept") {
+      if (tok !== match.key) concordanceAliases[tok] = match.key;
+      continue;
+    }
+    if (STOPWORD_ROOTS.has(tok) || STOPWORD_ROOTS.has(match.key)) continue;
+    const grp = ensureGroup(match.key);
+    for (const kn of kSet) grp.kurals.add(kn);
+    for (const cid of chSet) grp.chapters.add(cid);
+    grp.surfaces.add(tok);
+  }
+
+  for (const [groupKey, grp] of stemGroups.entries()) {
+    if (concordanceTerms[groupKey]) {
+      for (const s of grp.surfaces) {
+        if (s !== groupKey) concordanceAliases[s] = groupKey;
+      }
+      continue;
+    }
+    const chCount = grp.chapters.size;
+    if (chCount < 2 || chCount > 40) continue;
+    if (STOPWORD_ROOTS.has(groupKey) || graphemeCount(groupKey) < 2) continue;
+
+    // Choose the cleanest, most frequent attested surface form as canonical label
+    let canonical = groupKey;
+    if (!exactTokenFreq.has(canonical)) {
+      canonical = [...grp.surfaces].sort(
+        (a, b) => (exactTokenFreq.get(b) ?? 0) - (exactTokenFreq.get(a) ?? 0) || a.length - b.length
+      )[0];
+    }
+    if (STOPWORD_ROOTS.has(canonical) || concordanceTerms[canonical]) continue;
+
+    const basis = grp.surfaces.size > 1 ? "stem" : "exact";
+    concordanceTerms[canonical] = {
+      k: [...grp.kurals].sort((a, b) => a - b),
+      b: basis,
+    };
+    for (const s of grp.surfaces) {
+      if (s !== canonical) concordanceAliases[s] = canonical;
+    }
+    if (groupKey !== canonical) concordanceAliases[groupKey] = canonical;
+  }
+
+  // Prune any dangling aliases
+  for (const [alias, target] of Object.entries(concordanceAliases)) {
+    if (!concordanceTerms[target]) delete concordanceAliases[alias];
+  }
+
+  const concordancePayload = {
+    version: 1,
+    terms: concordanceTerms,
+    aliases: concordanceAliases,
+  };
+  fs.writeFileSync(CONCORDANCE_OUT, JSON.stringify(concordancePayload), "utf-8");
+
   // Validation assertions
   const coveredStages = new Set(LIFE_STAGES.flatMap((s) => s.chapters));
   const idxBytes = fs.statSync(INDEX_OUT).size;
   const searchBytes = fs.statSync(SEARCH_OUT).size;
+  const concBytes = fs.statSync(CONCORDANCE_OUT).size;
+  if (concBytes > 250 * 1024) {
+    throw new Error(`concordance-index.json exceeded 250KB budget (${(concBytes / 1024).toFixed(1)}KB)`);
+  }
+
+  // Confirm all previously isolated chapters (no conceptLinks edge) now have >=1 concordance portal
+  const linkDeg = new Set();
+  for (const l of conceptLinks) {
+    linkDeg.add(l.source);
+    linkDeg.add(l.target);
+  }
+  const isolatedIds = nodes.filter((n) => !linkDeg.has(n.id)).map((n) => n.id);
+  const isolatedCovered = isolatedIds.filter((cid) =>
+    raw[cid - 1].kurals.some((k) =>
+      `${k.line1} ${k.line2}`.split(/\s+/).some((rt) => {
+        const tok = cleanTamilToken(rt);
+        return Boolean(concordanceTerms[tok] || concordanceTerms[concordanceAliases[tok]]);
+      })
+    )
+  );
+
   console.log(
     `[prepare-universe] OK | nodes=${nodes.length} | kurals=${searchCorpus.length} | ` +
     `conceptLinks=${conceptLinks.length} | gravityEdges=${gravityEdges.length} | ` +
     `helixRungs=${helixRungs.length} | stageCoverage=${coveredStages.size}/133 | ` +
-    `index=${(idxBytes / 1024).toFixed(1)}KB | search=${(searchBytes / 1024).toFixed(1)}KB`
+    `index=${(idxBytes / 1024).toFixed(1)}KB | search=${(searchBytes / 1024).toFixed(1)}KB | ` +
+    `concordance=${(concBytes / 1024).toFixed(1)}KB (${Object.keys(concordanceTerms).length} terms, ${Object.keys(concordanceAliases).length} aliases, isolatedCovered=${isolatedCovered.length}/${isolatedIds.length})`
   );
   for (const m of ulluraiMotifs) {
     console.log(`  motif ${m.id} (${m.tamil}): ${m.chapterIds.length} chapters, ${m.kuralNumbers.length} kurals`);

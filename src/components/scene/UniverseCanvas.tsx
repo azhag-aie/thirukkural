@@ -6,6 +6,7 @@ import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type {
+  ConcordanceArc,
   LifeStageId,
   MotifId,
   ThemeId,
@@ -35,6 +36,10 @@ interface UniverseCanvasProps {
   activeMotif: MotifId | null;
   searchHighlightIds: Set<number> | null;
   moodHighlightIds: Set<number> | null;
+  concordanceArcs: ConcordanceArc[];
+  concordanceHighlightIds: Set<number> | null;
+  concordanceIntersectionIds: Set<number> | null;
+  concordanceSecondaryIds: Set<number> | null;
   trailIds: number[];
   lanternMode: boolean;
   selectedKural: number | null;
@@ -407,6 +412,10 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
     activeMotif,
     searchHighlightIds,
     moodHighlightIds,
+    concordanceArcs,
+    concordanceHighlightIds,
+    concordanceIntersectionIds,
+    concordanceSecondaryIds,
     trailIds,
     lanternMode,
     selectedKural,
@@ -514,6 +523,10 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
           activeMotif={activeMotif}
           searchHighlightIds={searchHighlightIds}
           moodHighlightIds={moodHighlightIds}
+          concordanceArcs={concordanceArcs}
+          concordanceHighlightIds={concordanceHighlightIds}
+          concordanceIntersectionIds={concordanceIntersectionIds}
+          concordanceSecondaryIds={concordanceSecondaryIds}
           trailIds={trailIds}
           livePositionsRef={livePositionsRef}
           reducedMotion={reducedMotion}

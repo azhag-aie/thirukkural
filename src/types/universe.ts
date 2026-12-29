@@ -135,3 +135,33 @@ export interface SearchEntry {
   en: string;
   u: string;
 }
+
+export type ConcordanceBasis = "exact" | "stem" | "concept";
+
+export interface ConcordanceTermEntry {
+  /** Deduplicated sorted Kural numbers (1..1330); chapterId = Math.ceil(k / 10) */
+  k: number[];
+  /** Matching basis displayed transparently in the UI */
+  b: ConcordanceBasis;
+  /** Optional canonical concept key from CONCEPTS */
+  c?: string;
+}
+
+export interface ConcordanceIndex {
+  version: number;
+  terms: Record<string, ConcordanceTermEntry>;
+  aliases: Record<string, string>;
+}
+
+export interface ConcordanceArc {
+  source: number;
+  target: number;
+  kind: "primary" | "secondary" | "both";
+}
+
+export interface ConcordanceTermMeta {
+  key: string;
+  kuralCount: number;
+  chapterCount: number;
+  basis: ConcordanceBasis;
+}

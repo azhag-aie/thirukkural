@@ -6,6 +6,7 @@ src/data/thirukkural_athikaram_wise.json (133 chapters, 1,330 kurals)
   -> scripts/prepare-universe.mjs (predev/prebuild, Mulberry32 seed=1330133)
      ├── src/data/universe-index.json (93.9KB, bundled static import)
      ├── public/data/kurals/1..133.json (lazy fetch on drawer open, Map-cached)
+     ├── public/data/concordance-index.json (90.3KB, lazy fetch on idle/drawer open)
      └── public/data/search-corpus.json (1.81MB, lazy fetch on idle/focus)
   -> scripts/prepare-seo.mjs (predev/prebuild; validated postbuild by validate-seo.mjs)
      ├── public/llms.txt + public/llms-full.txt

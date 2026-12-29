@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree, ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import type {
+  ConcordanceArc,
   LifeStageId,
   MotifId,
   ThemeId,
@@ -24,6 +25,10 @@ interface NodesAndLinksProps {
   activeMotif: MotifId | null;
   searchHighlightIds: Set<number> | null;
   moodHighlightIds: Set<number> | null;
+  concordanceArcs: ConcordanceArc[];
+  concordanceHighlightIds: Set<number> | null;
+  concordanceIntersectionIds: Set<number> | null;
+  concordanceSecondaryIds: Set<number> | null;
   trailIds: number[];
   livePositionsRef: React.MutableRefObject<Float32Array>;
   reducedMotion: boolean;
@@ -62,6 +67,10 @@ export default function NodesAndLinks({
   activeMotif,
   searchHighlightIds,
   moodHighlightIds,
+  concordanceArcs,
+  concordanceHighlightIds,
+  concordanceIntersectionIds,
+  concordanceSecondaryIds,
   trailIds,
   livePositionsRef,
   reducedMotion,
@@ -93,6 +102,8 @@ export default function NodesAndLinks({
   const arcColor = useMemo(() => new THREE.Color(), []);
   const dimColor = useMemo(() => new THREE.Color(), []);
   const whiteColor = useMemo(() => new THREE.Color("#ffffff"), []);
+  const bothColor = useMemo(() => new THREE.Color("#fbbf24"), []);
+  const secondaryColor = useMemo(() => new THREE.Color("#38bdf8"), []);
 
   // Persistent node simulation buffers (aliased into shared livePositionsRef)
   const currentPos = livePositionsRef.current;
@@ -347,8 +358,39 @@ export default function NodesAndLinks({
     [data.conceptLinks]
   );
 
-  // Curved Paal-to-Paal focus arcs for hovered/selected chapter in Universe mode
+  // Curved focus arcs: live concordance rays override default conceptLinks across all 4 modes
+  const hasConcordance = concordanceHighlightIds != null;
   const focusArcEdges = useMemo(() => {
+    if (concordanceArcs.length > 0) {
+      const bothHex = palette.isLight ? "#b45309" : "#fbbf24";
+      const secHex = palette.isLight ? "#0284c7" : "#38bdf8";
+      const arcs: Array<{
+        aIdx: number;
+        bIdx: number;
+        colorA: string;
+        colorB: string;
+        weight: number;
+      }> = [];
+      for (const ca of concordanceArcs) {
+        const aIdx = idToIndex.get(ca.source);
+        const bIdx = idToIndex.get(ca.target);
+        if (aIdx == null || bIdx == null) continue;
+        if (ca.kind === "both") {
+          arcs.push({ aIdx, bIdx, colorA: bothHex, colorB: bothHex, weight: 1.4 });
+        } else if (ca.kind === "secondary") {
+          arcs.push({ aIdx, bIdx, colorA: secHex, colorB: secHex, weight: 1.0 });
+        } else {
+          arcs.push({
+            aIdx,
+            bIdx,
+            colorA: palette.paal[data.nodes[aIdx].paalKey],
+            colorB: palette.paal[data.nodes[bIdx].paalKey],
+            weight: 1.1,
+          });
+        }
+      }
+      return arcs.slice(0, MAX_FOCUS_ARCS);
+    }
     if (mode !== "universe" || focusNodeId == null) return [];
     const arcs: Array<{
       aIdx: number;
@@ -371,7 +413,7 @@ export default function NodesAndLinks({
       });
     }
     return arcs.slice(0, MAX_FOCUS_ARCS);
-  }, [mode, focusNodeId, data.conceptLinks, data.nodes, idToIndex, palette.paal]);
+  }, [concordanceArcs, mode, focusNodeId, data.conceptLinks, data.nodes, idToIndex, palette.isLight, palette.paal]);
 
   // Precompute active edge lists per mode (calm background links)
   const activeEdges = useMemo(() => {
@@ -384,9 +426,9 @@ export default function NodesAndLinks({
     }> = [];
 
     if (mode === "universe") {
-      const hasFocus = focusNodeId != null;
+      const hasFocus = focusNodeId != null || hasConcordance;
       for (const link of topUniverseLinks) {
-        if (hasFocus && (link.source === focusNodeId || link.target === focusNodeId)) continue;
+        if (!hasConcordance && hasFocus && (link.source === focusNodeId || link.target === focusNodeId)) continue;
         const aIdx = idToIndex.get(link.source);
         const bIdx = idToIndex.get(link.target);
         if (aIdx == null || bIdx == null) continue;
@@ -394,7 +436,7 @@ export default function NodesAndLinks({
           aIdx,
           bIdx,
           colorHex: palette.isLight ? "#64748b" : "#94a3b8",
-          intensity: hasFocus ? 0.22 : 0.72,
+          intensity: hasFocus ? 0.18 : 0.72,
         });
       }
     } else if (mode === "helix") {
@@ -454,6 +496,7 @@ export default function NodesAndLinks({
     idToIndex,
     focusNodeId,
     palette,
+    hasConcordance,
     stageChapterSet,
     disabledVirtues,
     activeMotif,
@@ -497,6 +540,8 @@ export default function NodesAndLinks({
     if (!core || !halo) return;
 
     dimColor.set(palette.paalDim);
+    bothColor.set(palette.isLight ? "#b45309" : "#fbbf24");
+    secondaryColor.set(palette.isLight ? "#0284c7" : "#38bdf8");
     const activeMotifSet = activeMotif ? motifChapterSets.get(activeMotif) ?? null : null;
     const activeMotifColor = activeMotif ? motifById.get(activeMotif)?.color : null;
 
@@ -505,9 +550,13 @@ export default function NodesAndLinks({
       const isHovered = hoveredId === n.id;
       const isSearchHit = !searchHighlightIds || searchHighlightIds.has(n.id);
       const isMoodHit = !moodHighlightIds || moodHighlightIds.has(n.id);
+      const isConcordanceHit = !concordanceHighlightIds || concordanceHighlightIds.has(n.id);
+      const isConcordanceBoth = Boolean(concordanceIntersectionIds?.has(n.id));
+      const isConcordanceSecondary = Boolean(concordanceSecondaryIds?.has(n.id));
       const isStageHit = mode !== "helix" || !stageChapterSet || stageChapterSet.has(n.id);
       const isMotifHit = mode !== "ullurai" || !activeMotifSet || activeMotifSet.has(n.id);
-      const isNeighborHit = !selectedNeighborSet || selectedNeighborSet.has(n.id);
+      // Bypass single-node neighbor dimming when concordance portal is active across all Paals
+      const isNeighborHit = hasConcordance || !selectedNeighborSet || selectedNeighborSet.has(n.id);
       const isVirtueDisabled =
         mode === "gravity" &&
         data.gravityWells.some((w) => w.chapterId === n.id && disabledVirtues.has(w.id));
@@ -515,7 +564,11 @@ export default function NodesAndLinks({
 
       tempColor.set(palette.paal[n.paalKey]);
 
-      if (mode === "ullurai" && activeMotifSet && activeMotifSet.has(n.id) && activeMotifColor) {
+      if (isConcordanceBoth) {
+        tempColor.lerp(bothColor, palette.isLight ? 0.55 : 0.48);
+      } else if (isConcordanceSecondary) {
+        tempColor.lerp(secondaryColor, palette.isLight ? 0.52 : 0.45);
+      } else if (mode === "ullurai" && activeMotifSet && activeMotifSet.has(n.id) && activeMotifColor) {
         tempColor.set(activeMotifColor);
       } else if (isVirtueDisabled) {
         tempColor.copy(dimColor);
@@ -525,7 +578,7 @@ export default function NodesAndLinks({
 
       const highlighted = isSelected || isHovered;
       const dimmed =
-        (!isSearchHit || !isMoodHit || !isStageHit || !isMotifHit || !isNeighborHit) &&
+        (!isSearchHit || !isMoodHit || !isConcordanceHit || !isStageHit || !isMotifHit || !isNeighborHit) &&
         !highlighted;
 
       if (dimmed) {
@@ -549,6 +602,10 @@ export default function NodesAndLinks({
     hoveredId,
     searchHighlightIds,
     moodHighlightIds,
+    concordanceHighlightIds,
+    concordanceIntersectionIds,
+    concordanceSecondaryIds,
+    hasConcordance,
     selectedNeighborSet,
     stageChapterSet,
     activeMotif,
@@ -558,6 +615,8 @@ export default function NodesAndLinks({
     tempColor,
     dimColor,
     whiteColor,
+    bothColor,
+    secondaryColor,
   ]);
 
   useFrame((state, rawDelta) => {
@@ -621,23 +680,27 @@ export default function NodesAndLinks({
       const isVirtueAnchor = mode === "gravity" && virtueChapterSet.has(node.id);
       const isSearchHit = !searchHighlightIds || searchHighlightIds.has(node.id);
       const isMoodHit = !moodHighlightIds || moodHighlightIds.has(node.id);
+      const isConcordanceHit = !concordanceHighlightIds || concordanceHighlightIds.has(node.id);
+      const isConcordanceBoth = Boolean(concordanceIntersectionIds?.has(node.id));
       const isStageHit = mode !== "helix" || !stageChapterSet || stageChapterSet.has(node.id);
       const isMotifHit = mode !== "ullurai" || !activeMotifSet || activeMotifSet.has(node.id);
-      const isNeighborHit = !selectedNeighborSet || selectedNeighborSet.has(node.id);
+      const isNeighborHit = hasConcordance || !selectedNeighborSet || selectedNeighborSet.has(node.id);
 
       let targetScale = 1.0;
       if (isVirtueAnchor) targetScale = 1.68;
       if (isSelected) targetScale = 2.0;
       else if (isHovered) targetScale = 1.58;
+      else if (isConcordanceBoth) targetScale = 1.52;
       else if (
         (searchHighlightIds && isSearchHit) ||
         (moodHighlightIds && isMoodHit) ||
+        (concordanceHighlightIds && isConcordanceHit) ||
         (mode === "helix" && stageChapterSet && isStageHit) ||
         (mode === "ullurai" && activeMotifSet && isMotifHit) ||
-        (selectedNeighborSet && isNeighborHit)
+        (!hasConcordance && selectedNeighborSet && isNeighborHit)
       ) {
         targetScale = 1.3;
-      } else if (!isSearchHit || !isMoodHit || !isStageHit || !isMotifHit || !isNeighborHit) {
+      } else if (!isSearchHit || !isMoodHit || !isConcordanceHit || !isStageHit || !isMotifHit || !isNeighborHit) {
         targetScale = 0.58;
       }
 
@@ -651,7 +714,7 @@ export default function NodesAndLinks({
       core.setMatrixAt(i, tempObj.matrix);
 
       if (hitRef.current) {
-        const hitDimmed = !isSearchHit || !isMoodHit || !isStageHit || !isMotifHit || !isNeighborHit;
+        const hitDimmed = !isSearchHit || !isMoodHit || !isConcordanceHit || !isStageHit || !isMotifHit || !isNeighborHit;
         tempObj.scale.setScalar(
           isSelected || isHovered ? Math.max(1.05, s * 0.95) : hitDimmed ? 0.62 : Math.max(0.88, s * 0.9)
         );
@@ -766,7 +829,9 @@ export default function NodesAndLinks({
         const my = (ay + by) * 0.5;
         const mz = (az + bz) * 0.5;
         const chord = Math.hypot(bx - ax, by - ay, bz - az);
-        const lift = Math.min(8.5, Math.max(1.8, chord * 0.22));
+        const lift = mode === "universe"
+          ? Math.min(8.5, Math.max(1.8, chord * 0.22))
+          : Math.min(5.2, Math.max(1.2, chord * 0.16));
         const cx = mx;
         const cy = my + lift;
         const cz = mz;
@@ -837,6 +902,7 @@ export default function NodesAndLinks({
   const filterStateRef = useRef({
     searchHighlightIds,
     moodHighlightIds,
+    concordanceHighlightIds,
     stageChapterSet,
     activeMotif,
     selectedNeighborSet,
@@ -845,6 +911,7 @@ export default function NodesAndLinks({
   filterStateRef.current = {
     searchHighlightIds,
     moodHighlightIds,
+    concordanceHighlightIds,
     stageChapterSet,
     activeMotif,
     selectedNeighborSet,
@@ -878,9 +945,10 @@ export default function NodesAndLinks({
         const isVisibleHit =
           (!fs.searchHighlightIds || fs.searchHighlightIds.has(node.id)) &&
           (!fs.moodHighlightIds || fs.moodHighlightIds.has(node.id)) &&
+          (!fs.concordanceHighlightIds || fs.concordanceHighlightIds.has(node.id)) &&
           (fs.mode !== "helix" || !fs.stageChapterSet || fs.stageChapterSet.has(node.id)) &&
           (fs.mode !== "ullurai" || !activeMotifSet || activeMotifSet.has(node.id)) &&
-          (!fs.selectedNeighborSet || fs.selectedNeighborSet.has(node.id));
+          (fs.concordanceHighlightIds != null || !fs.selectedNeighborSet || fs.selectedNeighborSet.has(node.id));
 
         const radius = isVisibleHit ? baseRadius : baseRadius * 0.65;
         if (dist > radius) continue;

@@ -13,6 +13,7 @@ No backend DB or runtime API. Static JSON contracts defined in `src/types/univer
 | `ChapterDetail` | `id`, `tamil`, `english`, `paalKey`, `paal`, `sourcePaal`, `iyal`, `kurals[10]` | Fetched per node | `public/data/kurals/{id}.json` |
 | `KuralDetail` | `n: 1..1330`, `l1`, `l2`, `tr`, `en`, `ex`, `u: {mv, kl, sp}` | Child of `ChapterDetail` | `src/types/universe.ts` |
 | `SearchEntry` | `c`, `k`, `p`, `at`, `ae`, `l`, `en`, `u` | `1,330` flat entries | `public/data/search-corpus.json` |
+| `ConcordanceIndex` | `version`, `terms[term -> {k[], b, c?}]`, `aliases[tok -> term]` | `969` terms, `724` aliases; `chapterId = Math.ceil(k/10)` | `public/data/concordance-index.json` |
 | `ThemePalette` | `id`, `isLight`, `canvasBg`, `fogColor`, `paal`, `onPaal`, `paalDim`, water/grid/star/link tokens | Synced w/ `globals.css` | `src/lib/themes.ts` |
 | `MoodPreset` | `id`, `tamil`, `english`, `color`, `bestChapterId`, `bestKural`, `tagline`, `chapterIds[]`, `paalKey` | 6 presets | `src/lib/moods.ts` |
 | `ConnectedChapter` | `id`, `tamil`, `english`, `paalKey`, `sharedConcepts[]` | Shared by `KuralDrawer` & `UniverseCanvas` neighbor pins (max 6) | `src/components/hud/KuralDrawer.tsx` |

@@ -14,7 +14,13 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import type { AthikaramNode, ChapterDetail, PaalKey, ThemeId } from "@/types/universe";
+import type {
+  AthikaramNode,
+  ChapterDetail,
+  ConcordanceTermMeta,
+  PaalKey,
+  ThemeId,
+} from "@/types/universe";
 import { THEMES } from "@/lib/themes";
 import { speakTamil, stopTamilSpeech } from "@/lib/speech";
 import { dataUrl } from "@/lib/paths";
@@ -35,6 +41,14 @@ export interface ConnectedChapter {
   sharedConcepts: string[];
 }
 
+export interface ConcordanceSummary {
+  terms: ConcordanceTermMeta[];
+  chapterCount: number;
+  kuralCount: number;
+  sharedChapterCount: number;
+  sharedKuralCount: number;
+}
+
 const chapterCache = new Map<number, ChapterDetail>();
 
 interface KuralDrawerProps {
@@ -46,8 +60,16 @@ interface KuralDrawerProps {
   onToggleLanternMode: () => void;
   onSelectKural: (kuralNumber: number) => void;
   theme: ThemeId;
+  resolveTermKey: (rawToken: string) => string | null;
+  getTermMeta: (key: string) => ConcordanceTermMeta | null;
+  activeTerms: string[];
+  concordanceSummary: ConcordanceSummary | null;
+  concordanceSharedKurals: number[];
+  onToggleTerm: (canonicalKey: string) => void;
+  onClearTerms: () => void;
+  onJumpConcordanceMatch: (dir: 1 | -1) => void;
   onClose: () => void;
-  onNavigateChapter: (id: number) => void;
+  onNavigateChapter: (id: number, kuralNumber?: number) => void;
 }
 
 export default function KuralDrawer({
@@ -59,6 +81,14 @@ export default function KuralDrawer({
   onToggleLanternMode,
   onSelectKural,
   theme,
+  resolveTermKey,
+  getTermMeta,
+  activeTerms,
+  concordanceSummary,
+  concordanceSharedKurals,
+  onToggleTerm,
+  onClearTerms,
+  onJumpConcordanceMatch,
   onClose,
   onNavigateChapter,
 }: KuralDrawerProps) {
@@ -335,6 +365,99 @@ export default function KuralDrawer({
           </div>
         </div>
 
+        {concordanceSummary && concordanceSummary.terms.length > 0 && (
+          <div
+            className="mt-2 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-inner)] p-2 text-[11px]"
+            role="region"
+            aria-label="Active word concordance filter"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {concordanceSummary.terms.map((t, idx) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => onToggleTerm(t.key)}
+                  title={`Remove ${t.key} (${t.basis} match)`}
+                  className={`focus-ring font-tamil inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 font-semibold transition-colors ${
+                    idx === 0
+                      ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                      : "bg-[var(--surface-hover)] ring-2 ring-[var(--ring)]"
+                  }`}
+                >
+                  <span>{t.key}</span>
+                  <span className="font-sans text-[10px] font-normal opacity-80">
+                    {t.chapterCount}ch · {t.basis}
+                  </span>
+                  <X className="h-3 w-3 opacity-80" aria-hidden="true" />
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={onClearTerms}
+                className="focus-ring ml-auto min-h-8 cursor-pointer rounded-lg px-1.5 text-[11px] opacity-75 hover:bg-[var(--surface-hover)] hover:opacity-100"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span className="opacity-80">
+                {concordanceSummary.terms.length === 2 ? (
+                  concordanceSummary.sharedKuralCount > 0 ? (
+                    <>
+                      Shared: <strong>{concordanceSummary.sharedKuralCount}</strong> kurals in{" "}
+                      <strong>{concordanceSummary.sharedChapterCount}</strong> ch
+                    </>
+                  ) : concordanceSummary.sharedChapterCount > 0 ? (
+                    <>
+                      0 shared kurals · <strong>{concordanceSummary.sharedChapterCount}</strong>{" "}
+                      shared ch
+                    </>
+                  ) : (
+                    <>0 shared kurals · showing both terms</>
+                  )
+                ) : (
+                  <>
+                    <strong>{concordanceSummary.chapterCount}</strong> chapters ·{" "}
+                    <strong>{concordanceSummary.kuralCount}</strong> kurals · pick 2nd word to intersect
+                  </>
+                )}
+              </span>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => onJumpConcordanceMatch(-1)}
+                  aria-label="Previous matching chapter"
+                  className="focus-ring flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--surface-hover)]"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onJumpConcordanceMatch(1)}
+                  aria-label="Next matching chapter"
+                  className="focus-ring flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--surface-hover)]"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            {concordanceSharedKurals.length > 0 && (
+              <div className="thin-scroll mt-1 flex gap-1 overflow-x-auto pb-0.5">
+                {concordanceSharedKurals.slice(0, 8).map((kn) => (
+                  <button
+                    key={kn}
+                    type="button"
+                    onClick={() => onNavigateChapter(Math.ceil(kn / 10), kn)}
+                    className="focus-ring shrink-0 cursor-pointer rounded-md border border-[var(--glass-border)] px-1.5 py-0.5 text-[10px] hover:bg-[var(--surface-hover)]"
+                  >
+                    #{kn}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Connected Stars — collapsible for cleaner mobile hierarchy */}
         {connectedChapters.length > 0 && (
           <div className="mt-2 border-t border-[var(--glass-border)] pt-1.5">
@@ -468,18 +591,41 @@ export default function KuralDrawer({
                   </button>
                 </div>
 
-                {/* Traditional 4 + 3 Seer two-line Tamil couplet */}
+                {/* Traditional 4 + 3 Seer two-line Tamil couplet with clickable concordance portals */}
                 <div className="font-tamil mt-2 space-y-1 text-[15px] font-semibold leading-relaxed sm:text-base">
-                  <p className="flex flex-wrap gap-x-2">
-                    {k.l1.split(/\s+/).map((seer, idx) => (
-                      <span key={idx}>{seer}</span>
-                    ))}
-                  </p>
-                  <p className="flex flex-wrap gap-x-2">
-                    {k.l2.split(/\s+/).map((seer, idx) => (
-                      <span key={idx}>{seer}</span>
-                    ))}
-                  </p>
+                  {[k.l1, k.l2].map((line, lineIdx) => (
+                    <p key={lineIdx} className="flex flex-wrap gap-x-1.5 gap-y-0.5">
+                      {line.split(/\s+/).map((seer, idx) => {
+                        const termKey = resolveTermKey(seer);
+                        if (!termKey) {
+                          return <span key={idx}>{seer}</span>;
+                        }
+                        const termIdx = activeTerms.indexOf(termKey);
+                        const meta = getTermMeta(termKey);
+                        const tooltip = meta
+                          ? `${termKey}: ${meta.chapterCount} chapters · ${meta.kuralCount} kurals (${meta.basis}) — click to trace rays`
+                          : undefined;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => onToggleTerm(termKey)}
+                            aria-pressed={termIdx !== -1}
+                            title={tooltip}
+                            className={`focus-ring -mx-0.5 cursor-pointer rounded px-0.5 py-0.5 transition-colors ${
+                              termIdx === 0
+                                ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
+                                : termIdx === 1
+                                  ? "bg-[var(--surface-hover)] font-bold ring-2 ring-[var(--ring)]"
+                                  : "underline decoration-dotted decoration-[var(--glass-border)] underline-offset-4 hover:bg-[var(--surface-hover)] hover:decoration-[var(--accent)]"
+                            }`}
+                          >
+                            {seer}
+                          </button>
+                        );
+                      })}
+                    </p>
+                  ))}
                 </div>
 
                 {/* Transliteration */}

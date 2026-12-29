@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ChevronRight,
   CloudRain,
   Compass,
   Droplets,
@@ -11,7 +12,9 @@ import {
   Sparkles,
   Sprout,
   Waves,
+  X,
 } from "lucide-react";
+import type { ConcordanceSummary } from "@/components/hud/KuralDrawer";
 import type {
   GravityWell,
   LifeStage,
@@ -36,6 +39,9 @@ interface ModeDockProps {
   ulluraiMotifs: UlluraiMotif[];
   activeMotif: MotifId | null;
   drawerOpen?: boolean;
+  concordanceSummary?: ConcordanceSummary | null;
+  onJumpConcordanceMatch?: (dir: 1 | -1) => void;
+  onClearConcordance?: () => void;
   onSelectMotif: (id: MotifId | null) => void;
   onOpenFirstMotifChapter: (chapterId: number) => void;
 }
@@ -74,6 +80,9 @@ export default function ModeDock({
   ulluraiMotifs,
   activeMotif,
   drawerOpen,
+  concordanceSummary,
+  onJumpConcordanceMatch,
+  onClearConcordance,
   onSelectMotif,
   onOpenFirstMotifChapter,
 }: ModeDockProps) {
@@ -90,6 +99,53 @@ export default function ModeDock({
         drawerOpen ? "md:pr-[var(--drawer-clearance)]" : ""
       }`}
     >
+      {/* Active concordance pill when drawer is closed */}
+      {!drawerOpen && concordanceSummary && concordanceSummary.terms.length > 0 && (
+        <div
+          className="glass-panel-strong pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px]"
+          role="status"
+          aria-live="polite"
+        >
+          {concordanceSummary.terms.map((t, idx) => (
+            <span
+              key={t.key}
+              className={`font-tamil rounded-full px-2 py-0.5 font-semibold ${
+                idx === 0
+                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                  : "bg-[var(--surface-hover)] ring-2 ring-[var(--ring)]"
+              }`}
+            >
+              {t.key}
+            </span>
+          ))}
+          <span className="opacity-80">
+            {concordanceSummary.terms.length === 2
+              ? `${concordanceSummary.sharedChapterCount} shared ch`
+              : `${concordanceSummary.chapterCount} ch · ${concordanceSummary.kuralCount} kurals`}
+          </span>
+          {onJumpConcordanceMatch && (
+            <button
+              type="button"
+              onClick={() => onJumpConcordanceMatch(1)}
+              className="focus-ring inline-flex min-h-8 cursor-pointer items-center gap-0.5 rounded-full px-2 font-semibold hover:bg-[var(--surface-hover)]"
+            >
+              <span>Next</span>
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+          {onClearConcordance && (
+            <button
+              type="button"
+              onClick={onClearConcordance}
+              aria-label="Clear active word concordance"
+              className="focus-ring flex h-8 w-8 cursor-pointer items-center justify-center rounded-full opacity-75 hover:bg-[var(--surface-hover)] hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Contextual mode-specific control strip */}
       {mode === "universe" && (
         <div className="glass-panel pointer-events-auto flex items-center gap-3 rounded-full px-4 py-1.5 text-[11px] font-medium">
