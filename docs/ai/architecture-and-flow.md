@@ -25,9 +25,10 @@ src/app/page.tsx (JsonLd + <noscript> index + UniverseClientLoader [ssr: false])
      │   └── CameraRig (reads livePositionsRef; arc lerp; drawer-safe offset; projects clamped focusPinRef, hoverCardRef, and up to 6 neighborPinRefs)
      ├── TopBar (dual-tier Fuse.js search + theme menu + camera reset)
      ├── MoodBar (6 mood chips -> highlight + fly to best chapter/kural)
-     ├── ModeDock (4 modes + contextual helix/gravity/ullurai strip)
+     ├── ModeDock (4 modes + Universe Lens + Gravity sliders/SVG curve + concordance pill)
+     ├── JourneyOverlay (cinematic reel caption strip when playing ?j= journeys)
      ├── NodeTooltip (steady clickable Athikaram preview card w/ 250ms hover grace & Open Chapter CTA)
-     └── KuralDrawer (4+3 Seer lines, 3 Urai / All 3 views, ta-IN Speech, Retry, Related stars)
+     └── KuralDrawer (clickable Seer portals, 3-Urai spread ribbon, Recite Chapter, Journey share/SVG/PNG, Related stars)
 ```
 
 ## Key Entrypoints & Signatures

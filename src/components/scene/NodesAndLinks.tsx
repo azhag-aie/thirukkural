@@ -5,6 +5,7 @@ import { useFrame, useThree, ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import type {
   ConcordanceArc,
+  LensMode,
   LifeStageId,
   MotifId,
   ThemeId,
@@ -13,15 +14,21 @@ import type {
   VirtueId,
 } from "@/types/universe";
 import { THEMES } from "@/lib/themes";
+import {
+  computeGravityTarget,
+  getDominantVirtue,
+  isChapterDetachedWeighted,
+} from "@/lib/gravity";
 
 interface NodesAndLinksProps {
   data: UniverseIndex;
   mode: ViewMode;
+  lens: LensMode;
   theme: ThemeId;
   selectedId: number | null;
   hoveredId: number | null;
   activeLifeStage: LifeStageId | null;
-  disabledVirtues: Set<VirtueId>;
+  virtueWeights: Record<VirtueId, number>;
   activeMotif: MotifId | null;
   searchHighlightIds: Set<number> | null;
   moodHighlightIds: Set<number> | null;
@@ -36,34 +43,15 @@ interface NodesAndLinksProps {
   onHoverNode: (id: number | null) => void;
 }
 
-// Compute whether a chapter is detached when supporting virtues are switched off
-export function isChapterDetached(
-  dependencies: Partial<Record<VirtueId, number>>,
-  disabledVirtues: Set<VirtueId>
-): boolean {
-  if (disabledVirtues.size === 0) return false;
-  const entries = Object.entries(dependencies) as [VirtueId, number][];
-  if (entries.length === 0) return false;
-  let totalWeight = 0;
-  let remainingWeight = 0;
-  for (const [vid, w] of entries) {
-    totalWeight += w;
-    if (!disabledVirtues.has(vid)) {
-      remainingWeight += w;
-    }
-  }
-  if (totalWeight <= 0) return false;
-  return remainingWeight / totalWeight < 0.48;
-}
-
 export default function NodesAndLinks({
   data,
   mode,
+  lens,
   theme,
   selectedId,
   hoveredId,
   activeLifeStage,
-  disabledVirtues,
+  virtueWeights,
   activeMotif,
   searchHighlightIds,
   moodHighlightIds,
@@ -104,6 +92,9 @@ export default function NodesAndLinks({
   const whiteColor = useMemo(() => new THREE.Color("#ffffff"), []);
   const bothColor = useMemo(() => new THREE.Color("#fbbf24"), []);
   const secondaryColor = useMemo(() => new THREE.Color("#38bdf8"), []);
+  const spreadLowColor = useMemo(() => new THREE.Color("#14b8a6"), []);
+  const spreadHighColor = useMemo(() => new THREE.Color("#f59e0b"), []);
+  const gravityScratch = useMemo(() => ({ x: 0, y: 0, z: 0 }), []);
 
   // Persistent node simulation buffers (aliased into shared livePositionsRef)
   const currentPos = livePositionsRef.current;
@@ -164,7 +155,7 @@ export default function NodesAndLinks({
       }
     } else if (mode === "gravity") {
       for (const e of data.gravityEdges) {
-        if (disabledVirtues.has(e.virtueId)) continue;
+        if ((virtueWeights[e.virtueId] ?? 1) < 0.05) continue;
         if (e.source === selectedId) set.add(e.target);
         if (e.target === selectedId) set.add(e.source);
       }
@@ -182,7 +173,7 @@ export default function NodesAndLinks({
       if (selectedId < 133) set.add(selectedId + 1);
     }
     return set;
-  }, [selectedId, mode, data, idToIndex, disabledVirtues, motifChapterSets]);
+  }, [selectedId, mode, data, idToIndex, virtueWeights, motifChapterSets]);
 
   const coreGeometry = useMemo(() => new THREE.IcosahedronGeometry(0.5, 2), []);
   const haloGeometry = useMemo(() => new THREE.SphereGeometry(0.95, 14, 14), []);
@@ -282,8 +273,8 @@ export default function NodesAndLinks({
     coreMaterial.needsUpdate = true;
   }, [palette.isLight, haloMaterial, coreMaterial]);
 
-  // Max segment count across all 4 modes
-  const MAX_SEGMENTS = 240;
+  // Max segment count across all 4 modes (raised for continuous multi-well gravity edges)
+  const MAX_SEGMENTS = 420;
   const linePositions = useMemo(() => new Float32Array(MAX_SEGMENTS * 2 * 3), []);
   const lineColors = useMemo(() => new Float32Array(MAX_SEGMENTS * 2 * 3), []);
   const lineGeometry = useMemo(() => {
@@ -456,19 +447,23 @@ export default function NodesAndLinks({
       }
     } else if (mode === "gravity") {
       for (const edge of data.gravityEdges) {
-        if (disabledVirtues.has(edge.virtueId)) continue;
+        const vw = virtueWeights[edge.virtueId] ?? 1;
+        if (vw < 0.05) continue;
         const aIdx = idToIndex.get(edge.source);
         const bIdx = idToIndex.get(edge.target);
         if (aIdx == null || bIdx == null) continue;
         const well = data.gravityWells.find((w) => w.id === edge.virtueId);
-        const targetDetached = isChapterDetached(data.nodes[bIdx].dependencies, disabledVirtues);
-        if (targetDetached) continue;
+        const targetNode = data.nodes[bIdx];
+        if (isChapterDetachedWeighted(targetNode.dependencies, virtueWeights)) continue;
+        const isDom = getDominantVirtue(targetNode.dependencies, virtueWeights) === edge.virtueId;
         const focused = focusNodeId == null || edge.source === focusNodeId || edge.target === focusNodeId;
         list.push({
           aIdx,
           bIdx,
           colorHex: well?.color ?? "#f59e0b",
-          intensity: focused ? 0.45 + edge.weight * 0.45 : 0.16,
+          intensity: focused
+            ? (isDom ? 0.55 + edge.weight * 0.4 : 0.22 + edge.weight * 0.2) * (0.35 + vw * 0.65)
+            : 0.14,
         });
       }
     } else if (mode === "ullurai") {
@@ -498,7 +493,7 @@ export default function NodesAndLinks({
     palette,
     hasConcordance,
     stageChapterSet,
-    disabledVirtues,
+    virtueWeights,
     activeMotif,
   ]);
 
@@ -542,6 +537,8 @@ export default function NodesAndLinks({
     dimColor.set(palette.paalDim);
     bothColor.set(palette.isLight ? "#b45309" : "#fbbf24");
     secondaryColor.set(palette.isLight ? "#0284c7" : "#38bdf8");
+    spreadLowColor.set(palette.isLight ? "#0f766e" : "#14b8a6");
+    spreadHighColor.set(palette.isLight ? "#b45309" : "#f59e0b");
     const activeMotifSet = activeMotif ? motifChapterSets.get(activeMotif) ?? null : null;
     const activeMotifColor = activeMotif ? motifById.get(activeMotif)?.color : null;
 
@@ -559,10 +556,19 @@ export default function NodesAndLinks({
       const isNeighborHit = hasConcordance || !selectedNeighborSet || selectedNeighborSet.has(n.id);
       const isVirtueDisabled =
         mode === "gravity" &&
-        data.gravityWells.some((w) => w.chapterId === n.id && disabledVirtues.has(w.id));
-      const isDetached = mode === "gravity" && isChapterDetached(n.dependencies, disabledVirtues);
+        data.gravityWells.some((w) => w.chapterId === n.id && (virtueWeights[w.id] ?? 1) < 0.08);
+      const isDetached = mode === "gravity" && isChapterDetachedWeighted(n.dependencies, virtueWeights);
 
-      tempColor.set(palette.paal[n.paalKey]);
+      if (mode === "universe" && lens === "spread") {
+        const norm = THREE.MathUtils.clamp(((n.spread ?? 0.85) - 0.69) / 0.24, 0, 1);
+        tempColor.copy(spreadLowColor).lerp(spreadHighColor, norm);
+      } else if (mode === "universe" && lens === "voice") {
+        if (n.domVoice === "mv") tempColor.set(palette.paal.aram);
+        else if (n.domVoice === "kl") tempColor.set(palette.paal.porul);
+        else tempColor.copy(secondaryColor);
+      } else {
+        tempColor.set(palette.paal[n.paalKey]);
+      }
 
       if (isConcordanceBoth) {
         tempColor.lerp(bothColor, palette.isLight ? 0.55 : 0.48);
@@ -597,6 +603,7 @@ export default function NodesAndLinks({
     data.nodes,
     data.gravityWells,
     mode,
+    lens,
     palette,
     selectedId,
     hoveredId,
@@ -611,12 +618,14 @@ export default function NodesAndLinks({
     activeMotif,
     motifChapterSets,
     motifById,
-    disabledVirtues,
+    virtueWeights,
     tempColor,
     dimColor,
     whiteColor,
     bothColor,
     secondaryColor,
+    spreadLowColor,
+    spreadHighColor,
   ]);
 
   useFrame((state, rawDelta) => {
@@ -637,34 +646,24 @@ export default function NodesAndLinks({
       let ty = base[1];
       let tz = base[2];
 
-      // Subtle living motion
-      if (!reducedMotion) {
+      // Subtle living motion + continuous geodesic re-parenting in Gravity mode
+      if (mode === "gravity") {
+        const detached = computeGravityTarget(node, data.gravityWells, virtueWeights, gravityScratch);
+        tx = gravityScratch.x;
+        ty = gravityScratch.y;
+        tz = gravityScratch.z;
+        if (detached) {
+          const driftDist = 5.5 + (node.id % 5) * 1.15;
+          const wave = reducedMotion ? 0 : Math.sin(t * 0.9 + node.id) * 0.85;
+          tx += driftDirs[i * 3] * (driftDist + wave);
+          ty += driftDirs[i * 3 + 1] * (driftDist * 1.15 + wave * 0.6);
+          tz += driftDirs[i * 3 + 2] * (driftDist + wave);
+        }
+      } else if (!reducedMotion) {
         if (mode === "universe") {
-          const gentleOrbit = Math.sin(t * 0.25 + node.id * 0.4) * 0.22;
-          ty += gentleOrbit;
+          ty += Math.sin(t * 0.25 + node.id * 0.4) * 0.22;
         } else if (mode === "ullurai") {
           ty += Math.sin(t * 0.8 + node.id * 0.55) * 0.2;
-        } else if (mode === "gravity") {
-          const well = data.gravityWells.find((w) => w.chapterId === node.id);
-          if (well && disabledVirtues.has(well.id)) {
-            ty = -0.3;
-          } else if (isChapterDetached(node.dependencies, disabledVirtues)) {
-            const driftDist = 5.5 + (node.id % 5) * 1.15;
-            const wave = Math.sin(t * 0.9 + node.id) * 0.9;
-            tx += driftDirs[i * 3] * (driftDist + wave);
-            ty += driftDirs[i * 3 + 1] * (driftDist * 1.15 + wave * 0.6);
-            tz += driftDirs[i * 3 + 2] * (driftDist + wave);
-          }
-        }
-      } else if (mode === "gravity") {
-        const well = data.gravityWells.find((w) => w.chapterId === node.id);
-        if (well && disabledVirtues.has(well.id)) {
-          ty = -0.3;
-        } else if (isChapterDetached(node.dependencies, disabledVirtues)) {
-          const driftDist = 5.5 + (node.id % 5) * 1.15;
-          tx += driftDirs[i * 3] * driftDist;
-          ty += driftDirs[i * 3 + 1] * driftDist * 1.15;
-          tz += driftDirs[i * 3 + 2] * driftDist;
         }
       }
 
@@ -687,6 +686,10 @@ export default function NodesAndLinks({
       const isNeighborHit = hasConcordance || !selectedNeighborSet || selectedNeighborSet.has(node.id);
 
       let targetScale = 1.0;
+      if (mode === "universe" && lens === "spread") {
+        const normSpread = THREE.MathUtils.clamp(((node.spread ?? 0.85) - 0.69) / 0.24, 0, 1);
+        targetScale = 0.88 + normSpread * 0.52;
+      }
       if (isVirtueAnchor) targetScale = 1.68;
       if (isSelected) targetScale = 2.0;
       else if (isHovered) targetScale = 1.58;
@@ -896,7 +899,7 @@ export default function NodesAndLinks({
       }
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [mode, disabledVirtues, hitWorldSphere]);
+  }, [mode, virtueWeights, hitWorldSphere]);
 
   // Screen-space proximity picker (prioritizes visible/active nodes over dimmed background nodes)
   const filterStateRef = useRef({

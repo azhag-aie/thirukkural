@@ -383,6 +383,63 @@ function main() {
   const chapterConceptScores = new Map();
   const conceptToChapters = new Map(CONCEPTS.map((c) => [c.key, []]));
   const motifMatches = new Map(ULLURAI_META.map((m) => [m.id, { chapters: new Map(), kurals: [] }]));
+  const chapterHermeneutics = new Map(); // id -> { spread, domVoice, voiceShare }
+
+  const URAI_STOP_WORDS = new Set([
+    "ஒரு", "என்று", "என்பது", "அது", "அவன்", "அவர்", "அந்த", "இந்த", "இல்லை", "உள்ளது", "ஆகும்",
+    "வேண்டும்", "கொண்டு", "செய்து", "வரும்", "தரும்", "பெரும்", "மிகவும்", "எல்லா", "மற்றும்",
+    "அதனால்", "ஆனால்", "எனவே", "கூட", "விட", "போல", "போல்", "மட்டும்", "தான்", "தனது", "தம்",
+    "அவரது", "தன்", "அவர்க்கு", "தனக்கு", "இருந்து", "இருந்த", "இருக்கும்", "கொண்ட", "உடைய",
+    "பிறர்", "பொருள்", "வாழ்வு", "வாழ்க்கை", "கூறினார்", "கூறிய", "நல்ல", "தீய", "பெரிய",
+    "கொள்ள", "செய்ய", "கூடும்", "இல்லாமல்", "அல்லது", "எந்த", "யாவரும்", "அறிந்து",
+    "இதன்", "அதன்", "பின்", "முன்", "மீது", "உடன்", "போது", "வரை", "இங்கு", "அங்கு", "ஏன்",
+    "மனிதன்", "மக்களுக்கு", "என்னும்", "எனினும்", "ஆகிய", "படும்", "விட்டால்", "உண்டாகும்",
+    "காரணம்", "அவர்களின்", "அவருக்கு", "தமது", "நமக்கு", "நமது", "நாம்", "அதை", "இதை",
+  ]);
+
+  const stem3Graphemes = (text) => {
+    const words = text.replace(PUNCT_RE, " ").split(/\s+/).map((w) => w.trim()).filter(Boolean);
+    const stems = new Set();
+    for (const w of words) {
+      if (graphemeCount(w) < 2 || URAI_STOP_WORDS.has(w) || STOPWORD_ROOTS.has(w)) continue;
+      const clean = stripSandhiPulli(w);
+      const grs = [...TA_SEGMENTER.segment(clean)].map((x) => x.segment);
+      if (grs.length < 2) continue;
+      stems.add(grs.slice(0, Math.min(3, grs.length)).join(""));
+    }
+    return stems;
+  };
+
+  const jaccardSim = (a, b) => {
+    if (a.size === 0 && b.size === 0) return 1;
+    let inter = 0;
+    for (const x of a) if (b.has(x)) inter += 1;
+    return inter / Math.max(1, a.size + b.size - inter);
+  };
+
+  const kuralWordingSpread = (mv, kl, sp) => {
+    const sMv = stem3Graphemes(mv);
+    const sKl = stem3Graphemes(kl);
+    const sSp = stem3Graphemes(sp);
+    const meanSim = (jaccardSim(sMv, sKl) + jaccardSim(sKl, sSp) + jaccardSim(sMv, sSp)) / 3;
+    return Math.round((1 - meanSim) * 1000) / 1000;
+  };
+
+  // Compute top-8 intra-chapter Kural similarity links [i, j, sharedStemCount] (0 <= i < j < 10)
+  const computeIntraLinks = (kurals) => {
+    const stemSets = kurals.map((k) => stem3Graphemes(`${k.line1} ${k.line2}`));
+    const pairs = [];
+    for (let i = 0; i < stemSets.length; i++) {
+      for (let j = i + 1; j < stemSets.length; j++) {
+        let shared = 0;
+        for (const st of stemSets[i]) if (stemSets[j].has(st)) shared += 1;
+        if (shared >= 1) pairs.push([i, j, shared]);
+      }
+    }
+    return pairs
+      .sort((a, b) => b[2] - a[2] || a[0] - b[0] || a[1] - b[1])
+      .slice(0, 8);
+  };
 
   const searchCorpus = [];
 
@@ -442,6 +499,48 @@ function main() {
 
     chapterConceptScores.set(ch.athikaram_number, scores);
 
+    // Idea 2 metrics: 3-way scholar wording spread & dominant voice char shares
+    let mvLen = 0, klLen = 0, spLen = 0, spreadSum = 0;
+    const enrichedKurals = ch.kurals.map((k) => {
+      const mv = k.urai.mu_varadarajanar;
+      const kl = k.urai.kalaignar;
+      const sp = k.urai.solomon_pappaiah;
+      mvLen += mv.length;
+      klLen += kl.length;
+      spLen += sp.length;
+      const spread = kuralWordingSpread(mv, kl, sp);
+      spreadSum += spread;
+      const seer = [
+        k.line1.trim().split(/\s+/).filter(Boolean).length,
+        k.line2.trim().split(/\s+/).filter(Boolean).length,
+      ];
+      return {
+        n: k.kural_number,
+        l1: k.line1,
+        l2: k.line2,
+        tr: k.transliteration,
+        en: k.english_translation,
+        ex: k.english_explanation,
+        u: { mv, kl, sp },
+        spread,
+        seer,
+      };
+    });
+    const totalVoiceLen = Math.max(1, mvLen + klLen + spLen);
+    const domVoice = mvLen >= klLen && mvLen >= spLen ? "mv" : klLen >= spLen ? "kl" : "sp";
+    chapterHermeneutics.set(ch.athikaram_number, {
+      spread: Math.round((spreadSum / enrichedKurals.length) * 1000) / 1000,
+      domVoice,
+      voiceShare: {
+        mv: Math.round((mvLen / totalVoiceLen) * 1000) / 1000,
+        kl: Math.round((klLen / totalVoiceLen) * 1000) / 1000,
+        sp: Math.round((spLen / totalVoiceLen) * 1000) / 1000,
+      },
+    });
+
+    // Idea 4 metrics: intra-chapter 10x10 Kural similarity links
+    const intraLinks = computeIntraLinks(ch.kurals);
+
     // Emit per-chapter detail file for instant drawer open
     const chapterDetail = {
       id: ch.athikaram_number,
@@ -451,19 +550,8 @@ function main() {
       paal: paalDisplay,
       sourcePaal: ch.paal,
       iyal: ch.iyal,
-      kurals: ch.kurals.map((k) => ({
-        n: k.kural_number,
-        l1: k.line1,
-        l2: k.line2,
-        tr: k.transliteration,
-        en: k.english_translation,
-        ex: k.english_explanation,
-        u: {
-          mv: k.urai.mu_varadarajanar,
-          kl: k.urai.kalaignar,
-          sp: k.urai.solomon_pappaiah,
-        },
-      })),
+      kurals: enrichedKurals,
+      intraLinks,
     };
     fs.writeFileSync(
       path.join(KURALS_DIR, `${ch.athikaram_number}.json`),
@@ -528,32 +616,48 @@ function main() {
     }
   }
 
-  // Gravity dependency weights per chapter
+  // Idea 3: Soft top-3 gravity dependency weights per chapter (enables continuous re-parenting)
   const chapterDependencies = new Map();
   const gravityEdges = [];
   for (const ch of raw) {
     const id = ch.athikaram_number;
+    const paalKey = mapPaalKey(ch.paal);
     const cScores = chapterConceptScores.get(id) || {};
-    const weights = {};
-    for (const v of VIRTUES) {
-      if (id === v.chapterId) continue;
-      let w = 0;
-      if (v.direct.includes(id)) w += 0.65;
-      for (const ck of v.concepts) {
-        if (cScores[ck]) w += Math.min(0.45, cScores[ck] * 0.06);
-      }
-      if (w >= 0.45) {
-        const clamped = round2(Math.min(1, w));
-        weights[v.id] = clamped;
-      }
+    if (VIRTUES.some((v) => v.chapterId === id)) {
+      chapterDependencies.set(id, {});
+      continue;
     }
-    // Ensure every non-virtue chapter belongs to at least one well so Gravity mode feels unified
-    if (Object.keys(weights).length === 0 && !VIRTUES.some((v) => v.chapterId === id)) {
-      const fallback = id <= 38 ? "vaimai" : id <= 78 ? "kalvi" : id <= 108 ? "natpu" : "anbudaimai";
-      weights[fallback] = 0.52;
+    const candidates = [];
+    for (const v of VIRTUES) {
+      let w = v.direct.includes(id) ? 0.55 : 0;
+      let conceptHit = 0;
+      for (const ck of v.concepts) {
+        if (cScores[ck]) conceptHit += cScores[ck];
+      }
+      w += Math.min(0.45, conceptHit * 0.045);
+      // Gentle structural Paal prior so multi-well saddle re-parenting works across the full ethics graph
+      const paalPrior =
+        v.id === "vaimai" && paalKey === "aram"
+          ? 0.16
+          : v.id === "kalvi" && paalKey === "porul"
+            ? 0.16
+            : v.id === "anbudaimai" && paalKey === "inbam"
+              ? 0.18
+              : v.id === "natpu" && paalKey === "porul"
+                ? 0.12
+                : 0.04;
+      w += paalPrior;
+      const clamped = round2(Math.min(1, w));
+      if (clamped >= 0.12) candidates.push([v.id, clamped]);
+    }
+    candidates.sort((a, b) => b[1] - a[1]);
+    const weights = {};
+    for (const [vid, w] of candidates.slice(0, 3)) {
+      weights[vid] = w;
     }
     chapterDependencies.set(id, weights);
     for (const [vid, w] of Object.entries(weights)) {
+      if (w < 0.18) continue; // Keep edge mesh crisp while preserving soft re-parenting weights in node.dependencies
       const virtue = VIRTUES.find((v) => v.id === vid);
       if (virtue) {
         gravityEdges.push({ source: virtue.chapterId, target: id, virtueId: vid, weight: w });
@@ -732,6 +836,7 @@ function main() {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 4)
       .map(([k]) => k);
+    const herm = chapterHermeneutics.get(id);
     return {
       id,
       tamil: ch.athikaram_tamil,
@@ -745,6 +850,9 @@ function main() {
       lifeStages: chapterStages.get(id) || ["thalaivan"],
       motifs: chapterMotifs.get(id) || [],
       dependencies: chapterDependencies.get(id),
+      spread: herm?.spread ?? 0,
+      domVoice: herm?.domVoice ?? "mv",
+      voiceShare: herm?.voiceShare ?? { mv: 0.33, kl: 0.33, sp: 0.34 },
       coords: coordsMap.get(id),
     };
   });
@@ -963,10 +1071,15 @@ function matchesConceptStem(tok, st) {
     )
   );
 
+  const multiDepCount = nodes.filter((n) => Object.keys(n.dependencies).length >= 2).length;
+  const spreadVals = nodes.map((n) => n.spread);
+  const spreadMin = Math.min(...spreadVals).toFixed(3);
+  const spreadMax = Math.max(...spreadVals).toFixed(3);
+
   console.log(
     `[prepare-universe] OK | nodes=${nodes.length} | kurals=${searchCorpus.length} | ` +
-    `conceptLinks=${conceptLinks.length} | gravityEdges=${gravityEdges.length} | ` +
-    `helixRungs=${helixRungs.length} | stageCoverage=${coveredStages.size}/133 | ` +
+    `conceptLinks=${conceptLinks.length} | gravityEdges=${gravityEdges.length} (multiDep=${multiDepCount}/129) | ` +
+    `spread=${spreadMin}..${spreadMax} | helixRungs=${helixRungs.length} | stageCoverage=${coveredStages.size}/133 | ` +
     `index=${(idxBytes / 1024).toFixed(1)}KB | search=${(searchBytes / 1024).toFixed(1)}KB | ` +
     `concordance=${(concBytes / 1024).toFixed(1)}KB (${Object.keys(concordanceTerms).length} terms, ${Object.keys(concordanceAliases).length} aliases, isolatedCovered=${isolatedCovered.length}/${isolatedIds.length})`
   );

@@ -7,7 +7,7 @@
 | `NEXT_PUBLIC_SITE_URL` | Optional | Canonical origin for `sitemap.xml`, `robots.txt`, `llms.txt`, JSON-LD (`http://localhost:4173` fallback locally; `steps.pages.outputs.origin` in CI) | `src/lib/site.ts`, `scripts/prepare-seo.mjs` |
 
 ## Coupling & Ripple Effects
-- Changing Gaussian well formula (`depth`, `radius`, `0.62` sigma) in `scripts/prepare-universe.mjs:wellElevation` -> MUST update `src/components/scene/GravityGrid.tsx` identically or nodes float/sink off the wireframe.
+- Shared `wellElevation` helper (`src/lib/gravity.ts`) now drives both `GravityGrid.tsx` and `NodesAndLinks.tsx`; keep Gaussian constants (`depth`, `radius`, `0.62` sigma) synced with `scripts/prepare-universe.mjs:wellElevation`.
 - Adding/editing a theme in `src/lib/themes.ts` -> MUST add matching `[data-theme="..."]` CSS tokens (`--bg`, `--fg`, `--accent`, `--on-accent`, `--aram/porul/inbam`, `--on-aram/porul/inbam`, `--surface-inner`, `--warning-text`, `--swatch-border`) in `src/app/globals.css`.
 - Changing drawer width or TopBar height -> update `--topbar-offset`, `--drawer-width`, `--drawer-clearance` in `src/app/globals.css` (shared by `KuralDrawer`, `MoodBar`, `ModeDock`) **and** safe bounds in `src/components/scene/UniverseCanvas.tsx:CameraRig` (`safeTop`, `safeBottom`, `safeRight`).
 - Changing `UlluraiMotif` / `GravityWell` positions or chapter IDs -> re-run `npm.cmd run prepare-data`.

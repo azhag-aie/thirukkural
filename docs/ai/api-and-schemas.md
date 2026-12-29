@@ -6,12 +6,13 @@ No backend DB or runtime API. Static JSON contracts defined in `src/types/univer
 | Entity | Key Fields & Types | Relations | File Path |
 | :--- | :--- | :--- | :--- |
 | `UniverseIndex` | `meta`, `nodes[133]`, `conceptLinks[190]`, `helixRungs[73]`, `lifeStages[5]`, `gravityWells[4]`, `gravityEdges[174]`, `ulluraiMotifs[5]` | Root static import | `src/data/universe-index.json` |
-| `AthikaramNode` | `id: 1..133`, `tamil`, `english`, `paalKey: "aram"\|"porul"\|"inbam"`, `paal`, `iyal`, `kuralStart/End`, `concepts[]`, `lifeStages[]`, `motifs[]`, `dependencies: Record<VirtueId, number>`, `coords: {universe,helix,gravity,ullurai}` | `1:1` `ChapterDetail`, `M:N` `LifeStage`/`UlluraiMotif` | `src/types/universe.ts` |
+| `AthikaramNode` | `id: 1..133`, `tamil`, `english`, `paalKey: "aram"\|"porul"\|"inbam"`, `paal`, `iyal`, `kuralStart/End`, `concepts[]`, `lifeStages[]`, `motifs[]`, `dependencies: Record<VirtueId, number>`, `spread?`, `domVoice?`, `voiceShare?`, `coords: {universe,helix,gravity,ullurai}` | `1:1` `ChapterDetail`, `M:N` `LifeStage`/`UlluraiMotif` | `src/types/universe.ts` |
 | `ConceptLink` | `source`, `target`, `concepts[]`, `weight`, `crossPaal` | `source/target -> AthikaramNode.id` | `src/types/universe.ts` |
 | `GravityWell` | `id: VirtueId`, `chapterId (8\|40\|30\|79)`, `pos: Vec3`, `depth`, `radius` | Anchors `GravityEdge[]` | `src/types/universe.ts` |
-| `GravityEdge` | `source`, `target`, `virtueId`, `weight (0.45..1.0)` | `target -> AthikaramNode.id` | `src/types/universe.ts` |
-| `ChapterDetail` | `id`, `tamil`, `english`, `paalKey`, `paal`, `sourcePaal`, `iyal`, `kurals[10]` | Fetched per node | `public/data/kurals/{id}.json` |
-| `KuralDetail` | `n: 1..1330`, `l1`, `l2`, `tr`, `en`, `ex`, `u: {mv, kl, sp}` | Child of `ChapterDetail` | `src/types/universe.ts` |
+| `GravityEdge` | `source`, `target`, `virtueId`, `weight (0.18..1.0)` | `target -> AthikaramNode.id` (top-3 soft affinities in `node.dependencies`) | `src/types/universe.ts` |
+| `ChapterDetail` | `id`, `tamil`, `english`, `paalKey`, `paal`, `sourcePaal`, `iyal`, `kurals[10]`, `intraLinks?` | Fetched per node | `public/data/kurals/{id}.json` |
+| `KuralDetail` | `n: 1..1330`, `l1`, `l2`, `tr`, `en`, `ex`, `u: {mv, kl, sp}`, `spread?`, `seer?: [number, number]` | Child of `ChapterDetail` | `src/types/universe.ts` |
+| `JourneyState` | `stops[{c, k?}]` (max 12), `mode`, `theme`, `lens`, `terms[]`, `virtueWeights` | `?j=&m=&t=&l=&q=&v=` URL contract | `src/lib/journey.ts` |
 | `SearchEntry` | `c`, `k`, `p`, `at`, `ae`, `l`, `en`, `u` | `1,330` flat entries | `public/data/search-corpus.json` |
 | `ConcordanceIndex` | `version`, `terms[term -> {k[], b, c?}]`, `aliases[tok -> term]` | `969` terms, `724` aliases; `chapterId = Math.ceil(k/10)` | `public/data/concordance-index.json` |
 | `ThemePalette` | `id`, `isLight`, `canvasBg`, `fogColor`, `paal`, `onPaal`, `paalDim`, water/grid/star/link tokens | Synced w/ `globals.css` | `src/lib/themes.ts` |

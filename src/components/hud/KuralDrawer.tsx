@@ -7,9 +7,12 @@ import {
   ChevronRight,
   ChevronUp,
   Columns3,
+  Download,
   Navigation,
   Orbit,
+  Play,
   RefreshCw,
+  Share2,
   Square,
   Volume2,
   X,
@@ -18,12 +21,46 @@ import type {
   AthikaramNode,
   ChapterDetail,
   ConcordanceTermMeta,
+  KuralDetail,
   PaalKey,
   ThemeId,
 } from "@/types/universe";
 import { THEMES } from "@/lib/themes";
-import { speakTamil, stopTamilSpeech } from "@/lib/speech";
+import { speakTamil, stopTamilSpeech, type SeerBeat } from "@/lib/speech";
 import { dataUrl } from "@/lib/paths";
+
+// Grapheme-safe 3-stem extractor for highlighting shared phrasing across the 3 commentaries
+const DIFF_SEGMENTER =
+  typeof Intl !== "undefined" && "Segmenter" in Intl
+    ? new Intl.Segmenter("ta", { granularity: "grapheme" })
+    : null;
+const DIFF_PUNCT = /[.,;?!:"'()\[\]{}\-—–\u200B-\u200D\uFEFF]/g;
+
+function stem3(word: string): string {
+  const clean = word.replace(DIFF_PUNCT, "").replace(/[கசதப]்$/u, "").trim();
+  if (!clean) return "";
+  if (!DIFF_SEGMENTER) return clean.slice(0, 4);
+  const grs = [...DIFF_SEGMENTER.segment(clean)].map((x) => x.segment);
+  if (grs.length < 2) return "";
+  return grs.slice(0, Math.min(3, grs.length)).join("");
+}
+
+function getSharedUraiStems(u: KuralDetail["u"]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const txt of [u.mv, u.kl, u.sp]) {
+    const seen = new Set<string>();
+    for (const raw of txt.split(/\s+/)) {
+      const st = stem3(raw);
+      if (st) seen.add(st);
+    }
+    for (const st of seen) counts.set(st, (counts.get(st) ?? 0) + 1);
+  }
+  const shared = new Set<string>();
+  for (const [st, cnt] of counts.entries()) {
+    if (cnt >= 2) shared.add(st);
+  }
+  return shared;
+}
 
 type Commentator = "mv" | "kl" | "sp";
 
@@ -57,7 +94,21 @@ interface KuralDrawerProps {
   connectedChapters: ConnectedChapter[];
   trailCount: number;
   lanternMode: boolean;
+  reciting: boolean;
+  activeSeer: SeerBeat | null;
   onToggleLanternMode: () => void;
+  onToggleReciteChapter: () => void;
+  onChapterMetaLoaded?: (meta: {
+    chapterId: number;
+    intraLinks: Array<[number, number, number]>;
+    kuralWeights: number[];
+    seerByKural: Record<number, [number, number]>;
+    kurals: KuralDetail[];
+  }) => void;
+  onPlayJourney?: () => void;
+  onCopyJourneyLink?: () => void;
+  onExportPostcard?: (format: "svg" | "png") => void;
+  journeyNotice?: string | null;
   onSelectKural: (kuralNumber: number) => void;
   theme: ThemeId;
   resolveTermKey: (rawToken: string) => string | null;
@@ -78,7 +129,15 @@ export default function KuralDrawer({
   connectedChapters,
   trailCount,
   lanternMode,
+  reciting,
+  activeSeer,
   onToggleLanternMode,
+  onToggleReciteChapter,
+  onChapterMetaLoaded,
+  onPlayJourney,
+  onCopyJourneyLink,
+  onExportPostcard,
+  journeyNotice,
   onSelectKural,
   theme,
   resolveTermKey,
@@ -135,9 +194,29 @@ export default function KuralDrawer({
     setError(null);
     setExpandedMobile(false);
 
+    const emitMeta = (json: ChapterDetail) => {
+      if (!onChapterMetaLoaded) return;
+      const lens = json.kurals.map((k) => k.u.mv.length + k.u.kl.length + k.u.sp.length);
+      const minL = Math.min(...lens);
+      const maxL = Math.max(...lens);
+      const span = Math.max(1, maxL - minL);
+      const seerByKural: Record<number, [number, number]> = {};
+      json.kurals.forEach((k) => {
+        if (k.seer) seerByKural[k.n] = k.seer;
+      });
+      onChapterMetaLoaded({
+        chapterId: json.id,
+        intraLinks: json.intraLinks ?? [],
+        kuralWeights: lens.map((l) => 0.82 + ((l - minL) / span) * 0.43),
+        seerByKural,
+        kurals: json.kurals,
+      });
+    };
+
     const cached = chapterCache.get(node.id);
     if (cached && retryCount === 0) {
       setDetail(cached);
+      emitMeta(cached);
       setLoading(false);
       return;
     }
@@ -154,6 +233,7 @@ export default function KuralDrawer({
         chapterCache.set(node.id, json);
         if (!cancelled) {
           setDetail(json);
+          emitMeta(json);
           setLoading(false);
         }
       })
@@ -351,6 +431,23 @@ export default function KuralDrawer({
             </button>
             <button
               type="button"
+              onClick={onToggleReciteChapter}
+              aria-pressed={reciting}
+              className={`focus-ring flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-all ${
+                reciting
+                  ? "border-[var(--accent)] bg-[var(--surface-hover)] text-[var(--warning-text)]"
+                  : "border-[var(--glass-border)] opacity-90 hover:bg-[var(--surface-hover)]"
+              }`}
+            >
+              {reciting ? (
+                <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              ) : (
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{reciting ? "Stop Recite" : "Recite"}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setCompareAll((v) => !v)}
               aria-pressed={compareAll}
               className={`focus-ring flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-all ${
@@ -504,6 +601,55 @@ export default function KuralDrawer({
                 ))}
               </div>
             )}
+            {trailCount >= 2 && (onPlayJourney || onCopyJourneyLink || onExportPostcard) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {onPlayJourney && (
+                  <button
+                    type="button"
+                    onClick={onPlayJourney}
+                    className="focus-ring inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-inner)] px-2.5 text-[11px] font-semibold hover:bg-[var(--surface-hover)]"
+                  >
+                    <Play className="h-3 w-3" aria-hidden="true" />
+                    <span>Play Reel ({trailCount})</span>
+                  </button>
+                )}
+                {onCopyJourneyLink && (
+                  <button
+                    type="button"
+                    onClick={onCopyJourneyLink}
+                    className="focus-ring inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-inner)] px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover)]"
+                  >
+                    <Share2 className="h-3 w-3" aria-hidden="true" />
+                    <span>Copy Link</span>
+                  </button>
+                )}
+                {onExportPostcard && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onExportPostcard("svg")}
+                      className="focus-ring inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-inner)] px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover)]"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      <span>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onExportPostcard("png")}
+                      className="focus-ring inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-inner)] px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover)]"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      <span>PNG</span>
+                    </button>
+                  </>
+                )}
+                {journeyNotice && (
+                  <span className="text-[11px] font-medium text-[var(--warning-text)]">
+                    {journeyNotice}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -546,6 +692,7 @@ export default function KuralDrawer({
           detail?.kurals.map((k) => {
             const isHighlighted = highlightKural === k.n;
             const isSpeaking = speakingKural === k.n;
+            const sharedStems = compareAll ? getSharedUraiStems(k.u) : null;
             return (
               <article
                 key={k.n}
@@ -557,14 +704,21 @@ export default function KuralDrawer({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onSelectKural(k.n)}
-                    aria-pressed={isHighlighted}
-                    className="focus-ring min-h-10 cursor-pointer rounded-lg px-1.5 text-left text-xs font-semibold opacity-80 hover:opacity-100"
-                  >
-                    குறள் #{k.n}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectKural(k.n)}
+                      aria-pressed={isHighlighted}
+                      className="focus-ring min-h-10 cursor-pointer rounded-lg px-1.5 text-left text-xs font-semibold opacity-80 hover:opacity-100"
+                    >
+                      குறள் #{k.n}
+                    </button>
+                    {k.seer && k.seer[0] === 5 && (
+                      <span className="rounded-md border border-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--warning-text)]">
+                        5+3 sandhi
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={(e) => handleToggleSpeech(e, k.n, k.l1, k.l2)}
@@ -596,9 +750,25 @@ export default function KuralDrawer({
                   {[k.l1, k.l2].map((line, lineIdx) => (
                     <p key={lineIdx} className="flex flex-wrap gap-x-1.5 gap-y-0.5">
                       {line.split(/\s+/).map((seer, idx) => {
+                        const isBeat =
+                          reciting &&
+                          isHighlighted &&
+                          activeSeer?.line === lineIdx &&
+                          activeSeer?.index === idx;
                         const termKey = resolveTermKey(seer);
                         if (!termKey) {
-                          return <span key={idx}>{seer}</span>;
+                          return (
+                            <span
+                              key={idx}
+                              className={
+                                isBeat
+                                  ? "rounded bg-[var(--accent)] px-0.5 text-[var(--on-accent)] transition-colors"
+                                  : undefined
+                              }
+                            >
+                              {seer}
+                            </span>
+                          );
                         }
                         const termIdx = activeTerms.indexOf(termKey);
                         const meta = getTermMeta(termKey);
@@ -613,7 +783,7 @@ export default function KuralDrawer({
                             aria-pressed={termIdx !== -1}
                             title={tooltip}
                             className={`focus-ring -mx-0.5 cursor-pointer rounded px-0.5 py-0.5 transition-colors ${
-                              termIdx === 0
+                              isBeat || termIdx === 0
                                 ? "bg-[var(--accent)] font-bold text-[var(--on-accent)]"
                                 : termIdx === 1
                                   ? "bg-[var(--surface-hover)] font-bold ring-2 ring-[var(--ring)]"
@@ -631,9 +801,28 @@ export default function KuralDrawer({
                 {/* Transliteration */}
                 <p className="mt-1.5 text-[11px] italic opacity-65">{k.tr}</p>
 
-                {/* Active Tamil Commentary or Side-by-Side Compare All 3 */}
+                {/* Active Tamil Commentary or Aligned 3-Scholar Wording Spread Ribbon */}
                 {compareAll ? (
                   <div className="mt-2.5 space-y-1.5">
+                    {typeof k.spread === "number" && (
+                      <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] opacity-75">
+                        <span>Wording spread</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--surface-hover)]">
+                            <span
+                              className="block h-full rounded-full"
+                              style={{
+                                width: `${Math.round(k.spread * 100)}%`,
+                                background: "linear-gradient(90deg, #14b8a6, #f59e0b)",
+                              }}
+                            />
+                          </span>
+                          <span className="tabular-nums font-semibold">
+                            {Math.round(k.spread * 100)}%
+                          </span>
+                        </div>
+                      </div>
+                    )}
                     {COMMENTATORS.map((c) => (
                       <div
                         key={c.id}
@@ -644,10 +833,27 @@ export default function KuralDrawer({
                           {c.full}
                         </div>
                         <p className="font-tamil text-[13px] leading-relaxed">
-                          {k.u[c.id]}
+                          {k.u[c.id].split(/\s+/).map((tok, tIdx) => {
+                            const isShared = sharedStems?.has(stem3(tok)) ?? false;
+                            return (
+                              <span
+                                key={tIdx}
+                                className={
+                                  isShared
+                                    ? "underline decoration-[var(--glass-border)] underline-offset-2"
+                                    : "rounded px-0.5 bg-[var(--surface-hover)]"
+                                }
+                              >
+                                {tok}{" "}
+                              </span>
+                            );
+                          })}
                         </p>
                       </div>
                     ))}
+                    <p className="px-0.5 text-[10px] opacity-60">
+                      Underlined = shared stems across 2+ scholars · Tinted = scholar-unique wording
+                    </p>
                   </div>
                 ) : (
                   <div className="mt-2.5 rounded-xl bg-[var(--surface-inner)] p-2.5">

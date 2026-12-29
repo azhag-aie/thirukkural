@@ -1,5 +1,9 @@
 export type ViewMode = "universe" | "helix" | "gravity" | "ullurai";
 
+export type LensMode = "paal" | "spread" | "voice";
+
+export type CommentatorId = "mv" | "kl" | "sp";
+
 export type ThemeId = "cosmic-dark" | "abyss-blue" | "daylight" | "palm-leaf";
 
 export type PaalKey = "aram" | "porul" | "inbam";
@@ -30,6 +34,11 @@ export interface AthikaramNode {
   lifeStages: LifeStageId[];
   motifs: MotifId[];
   dependencies: Partial<Record<VirtueId, number>>;
+  /** Mean 3-grapheme stem pairwise Jaccard wording spread across mv/kl/sp (0..1) */
+  spread?: number;
+  /** Scholar with the longest average commentary in this chapter */
+  domVoice?: CommentatorId;
+  voiceShare?: Record<CommentatorId, number>;
   coords: {
     universe: Vec3;
     helix: Vec3;
@@ -112,6 +121,10 @@ export interface KuralDetail {
     kl: string;
     sp: string;
   };
+  /** 3-grapheme stem pairwise wording spread across mv/kl/sp (0..1) */
+  spread?: number;
+  /** [line1Tokens, line2Tokens] (e.g. [4,3] or [5,3] sandhi) */
+  seer?: [number, number];
 }
 
 export interface ChapterDetail {
@@ -123,6 +136,8 @@ export interface ChapterDetail {
   sourcePaal: string;
   iyal: string;
   kurals: KuralDetail[];
+  /** Intra-chapter similarity pairs [i, j, sharedCount] where 0 <= i < j < 10 */
+  intraLinks?: Array<[number, number, number]>;
 }
 
 export interface SearchEntry {
@@ -164,4 +179,18 @@ export interface ConcordanceTermMeta {
   kuralCount: number;
   chapterCount: number;
   basis: ConcordanceBasis;
+}
+
+export interface JourneyStop {
+  c: number;
+  k?: number;
+}
+
+export interface JourneyState {
+  stops: JourneyStop[];
+  mode: ViewMode;
+  theme: ThemeId;
+  lens: LensMode;
+  terms: string[];
+  virtueWeights: Record<VirtueId, number>;
 }

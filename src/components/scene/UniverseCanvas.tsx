@@ -7,6 +7,7 @@ import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type {
   ConcordanceArc,
+  LensMode,
   LifeStageId,
   MotifId,
   ThemeId,
@@ -14,6 +15,7 @@ import type {
   ViewMode,
   VirtueId,
 } from "@/types/universe";
+import type { SeerBeat } from "@/lib/speech";
 import { THEMES } from "@/lib/themes";
 import type { ConnectedChapter } from "@/components/hud/KuralDrawer";
 import NodesAndLinks from "./NodesAndLinks";
@@ -25,6 +27,7 @@ import LanternOrbit from "./LanternOrbit";
 interface UniverseCanvasProps {
   data: UniverseIndex;
   mode: ViewMode;
+  lens: LensMode;
   theme: ThemeId;
   selectedId: number | null;
   hoveredId: number | null;
@@ -32,7 +35,7 @@ interface UniverseCanvasProps {
   connectedChapters: ConnectedChapter[];
   hoverCardRef: React.RefObject<HTMLDivElement | null>;
   activeLifeStage: LifeStageId | null;
-  disabledVirtues: Set<VirtueId>;
+  virtueWeights: Record<VirtueId, number>;
   activeMotif: MotifId | null;
   searchHighlightIds: Set<number> | null;
   moodHighlightIds: Set<number> | null;
@@ -43,6 +46,14 @@ interface UniverseCanvasProps {
   trailIds: number[];
   lanternMode: boolean;
   selectedKural: number | null;
+  intraLinks?: Array<[number, number, number]>;
+  kuralWeights?: number[];
+  activeSeer?: SeerBeat | null;
+  activeSeerCounts?: [number, number] | null;
+  reciting?: boolean;
+  playingJourney?: boolean;
+  exportProjectionRef?: React.MutableRefObject<(() => Array<{ id: number; x: number; y: number }>) | null>;
+  onUserOrbitStart?: () => void;
   resetSignal: number;
   reducedMotion: boolean;
   onSelectNode: (id: number) => void;
@@ -65,6 +76,7 @@ function CameraRig({
   previewNodeId,
   connectedChapters,
   lanternMode,
+  playingJourney,
   activeLifeStage,
   activeMotif,
   resetSignal,
@@ -73,6 +85,8 @@ function CameraRig({
   focusPinRef,
   hoverCardRef,
   neighborPinRefs,
+  exportProjectionRef,
+  onUserOrbitStart,
 }: {
   data: UniverseIndex;
   mode: ViewMode;
@@ -80,6 +94,7 @@ function CameraRig({
   previewNodeId: number | null;
   connectedChapters: ConnectedChapter[];
   lanternMode: boolean;
+  playingJourney?: boolean;
   activeLifeStage: LifeStageId | null;
   activeMotif: MotifId | null;
   resetSignal: number;
@@ -88,6 +103,8 @@ function CameraRig({
   focusPinRef: React.RefObject<HTMLButtonElement | null>;
   hoverCardRef: React.RefObject<HTMLDivElement | null>;
   neighborPinRefs: React.MutableRefObject<Array<HTMLButtonElement | null>>;
+  exportProjectionRef?: React.MutableRefObject<(() => Array<{ id: number; x: number; y: number }>) | null>;
+  onUserOrbitStart?: () => void;
 }) {
   const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -127,7 +144,10 @@ function CameraRig({
     upVec.current.crossVectors(rightVec.current, lookDir).normalize();
 
     outTarget.set(nx, ny, nz);
-    if (isMobile) {
+    if (playingJourney) {
+      // Full-viewport cinematic framing above bottom caption pill
+      outTarget.addScaledVector(upVec.current, -1.35);
+    } else if (isMobile) {
       // Shift look-at gently downward so node + floating pin sit squarely between TopBar and bottom sheet
       outTarget.addScaledVector(upVec.current, lanternMode ? -1.8 : -2.35);
     } else {
@@ -136,6 +156,28 @@ function CameraRig({
     }
     outPos.copy(outTarget).add(viewOffset);
   };
+
+  // Expose on-demand 2D projection snapshot for pure-SVG postcard export (zero per-frame overhead)
+  useEffect(() => {
+    if (!exportProjectionRef) return;
+    exportProjectionRef.current = () => {
+      const arr = livePositionsRef.current;
+      const tmp = new THREE.Vector3();
+      const out: Array<{ id: number; x: number; y: number }> = [];
+      for (let i = 0; i < data.nodes.length; i++) {
+        tmp.set(arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]).project(camera);
+        out.push({
+          id: data.nodes[i].id,
+          x: THREE.MathUtils.clamp(tmp.x * 0.5 + 0.5, 0.02, 0.98),
+          y: THREE.MathUtils.clamp(-tmp.y * 0.5 + 0.5, 0.02, 0.98),
+        });
+      }
+      return out;
+    };
+    return () => {
+      exportProjectionRef.current = null;
+    };
+  }, [exportProjectionRef, data.nodes, camera, livePositionsRef]);
 
   // Mode change / explicit reset camera fly
   useEffect(() => {
@@ -168,7 +210,7 @@ function CameraRig({
     userTookOver.current = false;
     isAnimating.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, lanternMode, mode, idToIndex, size.width, size.height, reducedMotion]);
+  }, [selectedId, lanternMode, playingJourney, mode, idToIndex, size.width, size.height, reducedMotion]);
 
   // Gently frame life stage in Helix mode
   useEffect(() => {
@@ -374,6 +416,7 @@ function CameraRig({
       onStart={() => {
         isAnimating.current = false;
         userTookOver.current = true;
+        onUserOrbitStart?.();
       }}
       touches={{
         ONE: THREE.TOUCH.ROTATE,
@@ -401,6 +444,7 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
   const {
     data,
     mode,
+    lens,
     theme,
     selectedId,
     hoveredId,
@@ -408,7 +452,7 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
     connectedChapters,
     hoverCardRef,
     activeLifeStage,
-    disabledVirtues,
+    virtueWeights,
     activeMotif,
     searchHighlightIds,
     moodHighlightIds,
@@ -419,6 +463,14 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
     trailIds,
     lanternMode,
     selectedKural,
+    intraLinks,
+    kuralWeights,
+    activeSeer,
+    activeSeerCounts,
+    reciting,
+    playingJourney,
+    exportProjectionRef,
+    onUserOrbitStart,
     resetSignal,
     reducedMotion,
     onSelectNode,
@@ -497,7 +549,7 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
 
         <GravityGrid
           wells={data.gravityWells}
-          disabledVirtues={disabledVirtues}
+          virtueWeights={virtueWeights}
           mode={mode}
           theme={theme}
           reducedMotion={reducedMotion}
@@ -515,11 +567,12 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
         <NodesAndLinks
           data={data}
           mode={mode}
+          lens={lens}
           theme={theme}
           selectedId={selectedId}
           hoveredId={hoveredId}
           activeLifeStage={activeLifeStage}
-          disabledVirtues={disabledVirtues}
+          virtueWeights={virtueWeights}
           activeMotif={activeMotif}
           searchHighlightIds={searchHighlightIds}
           moodHighlightIds={moodHighlightIds}
@@ -538,6 +591,11 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
           node={selectedNode}
           active={lanternMode}
           selectedKural={selectedKural}
+          intraLinks={intraLinks}
+          kuralWeights={kuralWeights}
+          activeSeer={activeSeer}
+          activeSeerCounts={activeSeerCounts}
+          reciting={reciting}
           livePositionsRef={livePositionsRef}
           nodeIndex={selectedNodeIndex}
           theme={theme}
@@ -553,6 +611,7 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
           previewNodeId={previewNodeId}
           connectedChapters={connectedChapters}
           lanternMode={lanternMode}
+          playingJourney={playingJourney}
           activeLifeStage={activeLifeStage}
           activeMotif={activeMotif}
           resetSignal={resetSignal}
@@ -561,6 +620,8 @@ export default function UniverseCanvas(props: UniverseCanvasProps) {
           focusPinRef={focusPinRef}
           hoverCardRef={hoverCardRef}
           neighborPinRefs={neighborPinRefs}
+          exportProjectionRef={exportProjectionRef}
+          onUserOrbitStart={onUserOrbitStart}
         />
       </Canvas>
 

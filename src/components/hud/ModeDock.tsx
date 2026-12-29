@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   ChevronRight,
   CloudRain,
@@ -9,6 +10,7 @@ import {
   Flower2,
   HeartPulse,
   Orbit,
+  SlidersHorizontal,
   Sparkles,
   Sprout,
   Waves,
@@ -17,6 +19,7 @@ import {
 import type { ConcordanceSummary } from "@/components/hud/KuralDrawer";
 import type {
   GravityWell,
+  LensMode,
   LifeStage,
   LifeStageId,
   MotifId,
@@ -28,14 +31,20 @@ import type {
 interface ModeDockProps {
   mode: ViewMode;
   onChangeMode: (m: ViewMode) => void;
+  lens: LensMode;
+  onChangeLens: (l: LensMode) => void;
   lifeStages: LifeStage[];
   activeLifeStage: LifeStageId | null;
   onSelectLifeStage: (id: LifeStageId | null) => void;
   gravityWells: GravityWell[];
-  disabledVirtues: Set<VirtueId>;
+  virtueWeights: Record<VirtueId, number>;
+  focusedVirtue: VirtueId;
+  onChangeVirtueWeight: (id: VirtueId, weight: number) => void;
   onToggleVirtue: (id: VirtueId) => void;
   detachedCount: number;
-  totalDependents: number;
+  reparentedCount: number;
+  stabilityPct: number;
+  stabilityCurve: number[];
   ulluraiMotifs: UlluraiMotif[];
   activeMotif: MotifId | null;
   drawerOpen?: boolean;
@@ -69,14 +78,20 @@ const MOTIF_ICONS: Record<MotifId, typeof CloudRain> = {
 export default function ModeDock({
   mode,
   onChangeMode,
+  lens,
+  onChangeLens,
   lifeStages,
   activeLifeStage,
   onSelectLifeStage,
   gravityWells,
-  disabledVirtues,
+  virtueWeights,
+  focusedVirtue,
+  onChangeVirtueWeight,
   onToggleVirtue,
   detachedCount,
-  totalDependents,
+  reparentedCount,
+  stabilityPct,
+  stabilityCurve,
   ulluraiMotifs,
   activeMotif,
   drawerOpen,
@@ -86,12 +101,20 @@ export default function ModeDock({
   onSelectMotif,
   onOpenFirstMotifChapter,
 }: ModeDockProps) {
-  const stabilityPct =
-    totalDependents > 0
-      ? Math.max(0, Math.round(((totalDependents - detachedCount) / totalDependents) * 100))
-      : 100;
+  const [slidersOpenMobile, setSlidersOpenMobile] = useState(false);
 
   const activeMotifObj = ulluraiMotifs.find((m) => m.id === activeMotif) ?? null;
+
+  const curvePath = stabilityCurve
+    .map((pct, i) => {
+      const x = (i / Math.max(1, stabilityCurve.length - 1)) * 108 + 4;
+      const y = 30 - (pct / 100) * 24;
+      return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  const curWeight = virtueWeights[focusedVirtue] ?? 1;
+  const curDotX = curWeight * 108 + 4;
+  const curDotY = 30 - (stabilityPct / 100) * 24;
 
   return (
     <div
@@ -148,19 +171,80 @@ export default function ModeDock({
 
       {/* Contextual mode-specific control strip */}
       {mode === "universe" && (
-        <div className="glass-panel pointer-events-auto flex items-center gap-3 rounded-full px-4 py-1.5 text-[11px] font-medium">
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--aram)" }} aria-hidden="true" />
-            <span className="font-tamil">அறத்துப்பால்</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--porul)" }} aria-hidden="true" />
-            <span className="font-tamil">பொருட்பால்</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--inbam)" }} aria-hidden="true" />
-            <span className="font-tamil">இன்பத்துப்பால்</span>
-          </span>
+        <div className="glass-panel pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2.5 rounded-2xl px-3 py-1.5 text-[11px] font-medium sm:rounded-full sm:px-4">
+          <div className="flex items-center gap-2.5">
+            {lens === "paal" && (
+              <>
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--aram)" }} aria-hidden="true" />
+                  <span className="font-tamil">அறத்துப்பால்</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--porul)" }} aria-hidden="true" />
+                  <span className="font-tamil">பொருட்பால்</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--inbam)" }} aria-hidden="true" />
+                  <span className="font-tamil">இன்பத்துப்பால்</span>
+                </span>
+              </>
+            )}
+            {lens === "spread" && (
+              <span className="flex items-center gap-1.5">
+                <span className="opacity-75">Low</span>
+                <span
+                  className="h-2 w-16 rounded-full"
+                  style={{ background: "linear-gradient(90deg, #14b8a6, #f59e0b)" }}
+                  aria-hidden="true"
+                />
+                <span className="opacity-75">High wording spread</span>
+              </span>
+            )}
+            {lens === "voice" && (
+              <>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--aram)" }} aria-hidden="true" />
+                  <span className="font-tamil">மு.வ.</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--porul)" }} aria-hidden="true" />
+                  <span className="font-tamil">கலைஞர்</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: "var(--ring)" }} aria-hidden="true" />
+                  <span className="font-tamil">பாப்பையா</span>
+                </span>
+              </>
+            )}
+          </div>
+          <div
+            className="flex items-center gap-1 border-l border-[var(--glass-border)] pl-2"
+            role="radiogroup"
+            aria-label="Universe coloring lens"
+          >
+            {(
+              [
+                { id: "paal", label: "Paal" },
+                { id: "spread", label: "Spread" },
+                { id: "voice", label: "Voice" },
+              ] as Array<{ id: LensMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={lens === opt.id}
+                onClick={() => onChangeLens(opt.id)}
+                className={`focus-ring cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                  lens === opt.id
+                    ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                    : "opacity-75 hover:bg-[var(--surface-hover)] hover:opacity-100"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -210,46 +294,86 @@ export default function ModeDock({
       )}
 
       {mode === "gravity" && (
-        <div className="glass-panel pointer-events-auto flex max-w-full flex-col items-center gap-2 rounded-2xl px-3 py-2.5 sm:flex-row sm:gap-3">
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
+        <div className="glass-panel pointer-events-auto flex max-w-full flex-col items-center gap-2 rounded-2xl px-3 py-2 sm:flex-row sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setSlidersOpenMobile((v) => !v)}
+            aria-expanded={slidersOpenMobile}
+            className="focus-ring flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] px-3 text-xs font-medium sm:hidden"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Tune Virtues · {stabilityPct}% stable</span>
+          </button>
+
+          <div
+            className={`grid w-full grid-cols-2 gap-x-3 gap-y-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-3 ${
+              slidersOpenMobile ? "grid" : "hidden sm:flex"
+            }`}
+          >
             {gravityWells.map((w) => {
-              const isOn = !disabledVirtues.has(w.id);
+              const weight = virtueWeights[w.id] ?? 1;
+              const pct = Math.round(weight * 100);
+              const isOn = weight > 0.05;
               return (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() => onToggleVirtue(w.id)}
-                  aria-pressed={isOn}
-                  className={`focus-ring flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition-all ${
-                    isOn
-                      ? "border-transparent bg-[var(--surface-hover)] font-semibold"
-                      : "border-dashed border-[var(--glass-border)] opacity-50 line-through"
-                  }`}
-                >
-                  <span
-                    className="h-2.5 w-2.5 rounded-full transition-opacity"
-                    style={{ backgroundColor: w.color, opacity: isOn ? 1 : 0.25 }}
-                    aria-hidden="true"
+                <div key={w.id} className="flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => onToggleVirtue(w.id)}
+                      aria-pressed={isOn}
+                      className={`focus-ring flex cursor-pointer items-center gap-1 rounded px-1 transition-opacity ${
+                        isOn ? "font-semibold" : "opacity-50 line-through"
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: w.color, opacity: Math.max(0.2, weight) }}
+                        aria-hidden="true"
+                      />
+                      <span className="font-tamil">{w.tamil}</span>
+                    </button>
+                    <span className="tabular-nums text-[10px] opacity-70">{pct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={pct}
+                    aria-label={`${w.english} gravity strength`}
+                    onChange={(e) => onChangeVirtueWeight(w.id, Number(e.target.value) / 100)}
+                    className="h-1.5 w-full cursor-pointer accent-[var(--accent)] sm:w-20"
                   />
-                  <span className="font-tamil">{w.tamil}</span>
-                </button>
+                </div>
               );
             })}
           </div>
+
           <div
             className="flex items-center gap-2 border-t border-[var(--glass-border)] pt-1.5 text-[11px] font-medium sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0"
             role="status"
             aria-live="polite"
           >
-            <Compass className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
-            <span>
-              {detachedCount > 0 ? (
+            <svg
+              width="116"
+              height="34"
+              viewBox="0 0 116 34"
+              className="hidden shrink-0 sm:block"
+              aria-hidden="true"
+            >
+              <line x1="4" y1="30" x2="112" y2="30" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1" />
+              <path d={curvePath} fill="none" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx={curDotX} cy={curDotY} r="3.2" fill="var(--accent)" />
+            </svg>
+            <Compass className="h-3.5 w-3.5 shrink-0 opacity-70 sm:hidden" aria-hidden="true" />
+            <span className="whitespace-nowrap">
+              {detachedCount > 0 || reparentedCount > 0 ? (
                 <>
-                  <strong style={{ color: "var(--warning-text)" }}>{detachedCount}</strong>{" "}
-                  chapters drifting · <span>{stabilityPct}% stable</span>
+                  <strong style={{ color: "var(--warning-text)" }}>{detachedCount}</strong> drift ·{" "}
+                  <strong>{reparentedCount}</strong> shifted · {stabilityPct}%
                 </>
               ) : (
-                <span>All chapters steady</span>
+                <span>All chapters steady · 100%</span>
               )}
             </span>
           </div>

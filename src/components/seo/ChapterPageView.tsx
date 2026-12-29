@@ -1,6 +1,7 @@
 import Link from "next/link";
 import JsonLd from "@/components/seo/JsonLd";
 import { displayPaal, type RawChapter } from "@/lib/chapters";
+import { encodeJourney, pickStarterJourney } from "@/lib/journey";
 import {
   BOOK_ENTITY_ABOUT,
   COMMENTATOR_ENTITIES,
@@ -26,6 +27,8 @@ export default function ChapterPageView({ chapter, lang }: ChapterPageViewProps)
   const mdPath = `/md/chapter-${id}.md`;
   const kStart = chapter.kurals[0].kural_number;
   const kEnd = chapter.kurals[chapter.kurals.length - 1].kural_number;
+  const starter = pickStarterJourney(id);
+  const starterQuery = encodeJourney({ stops: starter.stops, mode: starter.mode });
 
   const jsonLd = [
     {
@@ -89,6 +92,12 @@ export default function ChapterPageView({ chapter, lang }: ChapterPageViewProps)
               style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             >
               {isTa ? "3D பிரபஞ்சத்தில் காண்க" : "Explore in 3D"}
+            </Link>
+            <Link
+              href={`/?${starterQuery}`}
+              className="rounded-xl border border-[var(--glass-border)] px-3 py-1.5 hover:bg-[var(--surface-hover)]"
+            >
+              {isTa ? "பயணம் காண்க" : `Journey: ${starter.english}`}
             </Link>
             <Link
               href={altPath}
